@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyc
+*.egg-info/
+
+# Environnements virtuels
+.venv/
+venv/
+env/
+
+# Cache DuckDB (données re-générables, persistées via volume Docker en prod)
+data/db/
+*.duckdb
+*.db
+
+# Streamlit
+.streamlit/secrets.toml
+
+# OS / éditeurs
+.DS_Store
+.vscode/
+.idea/
+
+# Logs
+*.log

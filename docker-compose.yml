@@ -1,0 +1,26 @@
+services:
+  bourse-analyzer:
+    build: .
+    container_name: bourse-analyzer
+    ports:
+      - "8501:8501"
+    volumes:
+      # Monte le code source en direct : plus besoin de rebuild après une modif
+      - .:/app
+      # Persiste la base DuckDB entre les redémarrages
+      - bourse_data:/app/data/db
+    environment:
+      - STREAMLIT_SERVER_HEADLESS=true
+      - STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
+      - STREAMLIT_SERVER_FILE_WATCHER_TYPE=poll
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  bourse_data:
+    driver: local
