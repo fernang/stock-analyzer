@@ -36,10 +36,13 @@ Dashboard de suivi boursier avec screeners d'actions mondiaux basés sur des ana
 - `target_1` = plus haut Fibonacci récent si au-dessus du prix, sinon `current_price + 2×ATR`
 - `target_2` = extension Fibonacci 161.8%
 
-## Timeframe d'analyse (sidebar)
+## Sélecteurs Période / Timeframe (déplacés hors sidebar)
 
-Sélecteur dans la sidebar : Journalier (1d/6mo), Hebdomadaire (1wk/2y), Mensuel (1mo/5y).
-Le timeframe est passé à `run_screener` → `scan_ticker` → `fetch_ohlcv`.
+Les sélecteurs "Période" et "Timeframe" ont été retirés de la sidebar globale (peu clair : deux contrôles similaires sans lien évident) et déplacés dans les pages qui les utilisent réellement :
+- **🔍 Analyse valeur** : sélecteur "Période" (1mo/3mo/6mo/1y/2y, `key="period_analyse"`) à côté des sélecteurs Marché/Valeur — utilisé pour `load_data`/le graphique du ticker analysé.
+- **📰 Marché** : sélecteur "Période" (mêmes options, `key="period_marche"`) au-dessus du graphique CAC 40 — n'affecte que ce graphique (pas les métriques indices, fixées à 5j).
+- **📊 Screener** : sélecteur "Timeframe" (Journalier 1d/6mo, Hebdomadaire 1wk/2y, Mensuel 1mo/5y, `key="tf_screener"`) à côté de Marchés/Score minimum — passé à `run_screener` → `scan_ticker` → `fetch_ohlcv`, et aux cartes opportunités/graphiques du Screener.
+- **🏠 Accueil** : timeframe fixé en dur (journalier, 6mo/1d) pour les cartes Top PEA/CTO — pas de sélecteur, cohérent avec le libellé "Timeframe journalier" déjà affiché.
 Cache DuckDB différencié par interval : clé `TICKER_1wk` pour non-journalier.
 
 ## Univers de valeurs (config/universe.py)

@@ -199,19 +199,6 @@ with st.sidebar:
     page = st.radio("Navigation", ["🏠 Accueil", "🔍 Analyse valeur", "📊 Screener", "📰 Marché"],
                     label_visibility="collapsed", key="nav_page")
     st.markdown("---")
-    st.markdown("**⚙️ Paramètres**")
-    period = st.selectbox("Période", ["1mo", "3mo", "6mo", "1y", "2y"], index=2)
-
-    TIMEFRAME_MAP = {
-        "Journalier (1j)":       ("1d", "6mo"),
-        "Hebdomadaire (1sem)":   ("1wk", "2y"),
-        "Mensuel (1mois)":       ("1mo", "5y"),
-    }
-    tf_label = st.selectbox("⏱ Timeframe", list(TIMEFRAME_MAP.keys()), index=0)
-    tf_interval, tf_period = TIMEFRAME_MAP[tf_label]
-
-    st.markdown("---")
-    st.success("📡 Yahoo Finance (≤15 min)")
     st.caption("v1.0 · Gratuit & Open Source")
 
 # Barre de navigation mobile : visible uniquement sous 768px de large (voir CSS).
@@ -500,12 +487,14 @@ if page == "🏠 Accueil":
 elif page == "🔍 Analyse valeur":
     st.markdown("<h1 style='margin-bottom:4px'>🔍 Analyse de valeur</h1>", unsafe_allow_html=True)
 
-    col_a, col_b = st.columns([2, 2])
+    col_a, col_b, col_c = st.columns([2, 2, 1])
     with col_a:
         market_choice = st.selectbox("Marché", list(MARKET_GROUPS.keys()))
     with col_b:
         tmap = MARKET_GROUPS[market_choice]
         ticker = st.selectbox("Valeur", list(tmap.keys()), format_func=lambda t: f"{t} — {tmap[t]}")
+    with col_c:
+        period = st.selectbox("Période", ["1mo", "3mo", "6mo", "1y", "2y"], index=2, key="period_analyse")
 
     custom = st.text_input("Ou ticker personnalisé (ex: MC.PA, AAPL)", "")
     if custom.strip():
@@ -625,11 +614,19 @@ elif page == "🔍 Analyse valeur":
 elif page == "📊 Screener":
     st.markdown("<h1 style='margin-bottom:4px'>📊 Screener de valeurs</h1>", unsafe_allow_html=True)
 
-    col_a, col_b = st.columns(2)
+    col_a, col_b, col_c = st.columns([2, 1, 1])
     with col_a:
         markets_sel = st.multiselect("Marchés", list(MARKET_GROUPS.keys()), default=["🇫🇷 CAC 40"])
     with col_b:
         min_score = st.slider("Score minimum", 0, 100, 0)
+    with col_c:
+        TIMEFRAME_MAP = {
+            "Journalier (1j)":       ("1d", "6mo"),
+            "Hebdomadaire (1sem)":   ("1wk", "2y"),
+            "Mensuel (1mois)":       ("1mo", "5y"),
+        }
+        tf_label = st.selectbox("⏱ Timeframe", list(TIMEFRAME_MAP.keys()), index=0, key="tf_screener")
+        tf_interval, tf_period = TIMEFRAME_MAP[tf_label]
 
     # ── Sélecteur de type d'analyse ──────────────────────────────────────────
     st.markdown("**📐 Type d'analyse**")
@@ -893,7 +890,11 @@ elif page == "📰 Marché":
         cols[i % 3].metric(label, f"{price:,.2f}", f"{chg:+.2f}%")
 
     st.markdown("---")
-    st.markdown("### CAC 40 — Analyse technique")
+    col_title_m, col_period_m = st.columns([3, 1])
+    with col_title_m:
+        st.markdown("### CAC 40 — Analyse technique")
+    with col_period_m:
+        period = st.selectbox("Période", ["1mo", "3mo", "6mo", "1y", "2y"], index=2, key="period_marche")
 
     df_cac_raw, _ = load_data("^FCHI", period=period)
     if df_cac_raw is None or len(df_cac_raw) < 60:
