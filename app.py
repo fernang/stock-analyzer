@@ -121,6 +121,24 @@ div[data-testid="stVerticalBlock"] > div:first-child { margin-top: 0 !important;
 #MainMenu { visibility: hidden; }
 header[data-testid="stHeader"] { background: transparent; }
 footer { visibility: hidden; }
+/* Barre de navigation mobile (bas d'écran) */
+.mobile-bottom-nav {
+    display: none;
+    position: fixed; bottom: 0; left: 0; right: 0; z-index: 999999;
+    background: #1e2a3f; border-top: 1px solid #2d3f5c;
+    height: 58px; align-items: center; justify-content: space-around;
+}
+.mobile-bottom-nav a {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    flex: 1; height: 100%; text-decoration: none; color: #64748b;
+    font-size: 10px; font-family: 'IBM Plex Sans', sans-serif; gap: 2px;
+}
+.mobile-bottom-nav a .icon { font-size: 19px; }
+.mobile-bottom-nav a.active { color: #fcd34d; }
+@media (max-width: 768px) {
+    .mobile-bottom-nav { display: flex; }
+    .block-container, [data-testid="stAppViewBlockContainer"] { padding-bottom: 66px !important; }
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -155,6 +173,21 @@ def load_data(ticker, period="6mo"):
     return df, fund
 
 
+# ── Navigation mobile (bottom nav) ──────────────────────────────────────────
+# Synchronise la page sélectionnée avec le paramètre d'URL ?nav=... utilisé
+# par les liens de la barre de navigation mobile (voir plus bas). On efface
+# le paramètre juste après lecture pour ne pas écraser un choix ultérieur
+# fait via le sélecteur de la sidebar (desktop).
+_NAV_MAP = {
+    "accueil": "🏠 Accueil", "analyse": "🔍 Analyse valeur",
+    "screener": "📊 Screener", "marche": "📰 Marché",
+}
+if "nav" in st.query_params:
+    _nav_val = st.query_params["nav"]
+    if _nav_val in _NAV_MAP:
+        st.session_state["nav_page"] = _NAV_MAP[_nav_val]
+    del st.query_params["nav"]
+
 # ── Sidebar ──────────────────────────────────────────────────────────────────
 with st.sidebar:
     st.markdown("""
@@ -164,7 +197,7 @@ with st.sidebar:
     </div>""", unsafe_allow_html=True)
     st.markdown("---")
     page = st.radio("Navigation", ["🏠 Accueil", "🔍 Analyse valeur", "📊 Screener", "📰 Marché"],
-                    label_visibility="collapsed")
+                    label_visibility="collapsed", key="nav_page")
     st.markdown("---")
     st.markdown("**⚙️ Paramètres**")
     period = st.selectbox("Période", ["1mo", "3mo", "6mo", "1y", "2y"], index=2)
@@ -180,6 +213,23 @@ with st.sidebar:
     st.markdown("---")
     st.success("📡 Yahoo Finance (≤15 min)")
     st.caption("v1.0 · Gratuit & Open Source")
+
+# Barre de navigation mobile : visible uniquement sous 768px de large (voir CSS).
+# Chaque lien recharge la page avec ?nav=... capté plus haut avant l'affichage
+# de la sidebar, et pré-sélectionne la bonne option du radio via session_state.
+_active = page
+st.html(f"""
+<div class="mobile-bottom-nav">
+  <a href="?nav=accueil" class="{'active' if _active == '🏠 Accueil' else ''}">
+    <span class="icon">🏠</span>Accueil</a>
+  <a href="?nav=analyse" class="{'active' if _active == '🔍 Analyse valeur' else ''}">
+    <span class="icon">🔍</span>Analyse</a>
+  <a href="?nav=screener" class="{'active' if _active == '📊 Screener' else ''}">
+    <span class="icon">📊</span>Screener</a>
+  <a href="?nav=marche" class="{'active' if _active == '📰 Marché' else ''}">
+    <span class="icon">📰</span>Marché</a>
+</div>
+""")
 
 
 # ─── Helpers ────────────────────────────────────────────────────────────────

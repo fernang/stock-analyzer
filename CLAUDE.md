@@ -62,6 +62,14 @@ Point de vigilance : certains tickers pré-existants dans `EURO_STOXX50` (ex. `A
 - Les appels réseau yfinance restent hors verrou (seuls les accès disque DuckDB sont sérialisés) pour ne pas perdre le bénéfice du parallélisme.
 - Page Screener (app.py) : si `run_screener` renvoie un DataFrame vide, un `st.error` explicite s'affiche désormais (au lieu du `st.success "0 valeurs analysées"` silencieux d'avant).
 
+## Navigation mobile (bottom nav)
+
+- `[data-testid="stToolbar"] { display: none !important; }` (CSS globale) masque aussi le bouton natif d'ouverture de la sidebar sur mobile — la sidebar (nav + réglages) reste donc inaccessible en dessous de 768px tant que cette règle n'est pas ajustée séparément (hors périmètre de la demande initiale, qui portait uniquement sur la navigation entre pages).
+- Ajout d'une barre de navigation fixe en bas d'écran (`.mobile-bottom-nav`), visible uniquement sous 768px via media query, avec 4 liens (Accueil/Analyse/Screener/Marché).
+- Chaque lien recharge la page avec `?nav=accueil|analyse|screener|marche` ; ce paramètre est lu tout en haut du script (avant la sidebar), copié dans `st.session_state["nav_page"]`, puis supprimé de `st.query_params` (pour ne pas écraser un choix ultérieur fait via le radio desktop).
+- Le radio de navigation de la sidebar utilise désormais `key="nav_page"` pour rester synchronisé avec la barre mobile.
+- `padding-bottom` ajouté au conteneur principal sous 768px pour que le contenu ne soit pas masqué par la barre fixe.
+
 ## Pages
 
 - **🏠 Accueil** : Top 5 PEA (CAC40+EuroStoxx) et Top 5 CTO (SP500+Nasdaq), scan auto au chargement, cache 15 min en session_state. Bouton "Actualiser" pour forcer le refresh.
