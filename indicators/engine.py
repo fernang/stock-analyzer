@@ -6,8 +6,7 @@ Utilise la bibliothèque `ta` (compatible Python 3.11+)
 
 import pandas as pd
 import numpy as np
-import ta
-from ta.trend import MACD, EMAIndicator, SMAIndicator, IchimokuIndicator
+from ta.trend import MACD, EMAIndicator, IchimokuIndicator
 from ta.momentum import RSIIndicator, StochasticOscillator
 from ta.volatility import BollingerBands, AverageTrueRange
 
@@ -198,7 +197,7 @@ def calc_fibonacci(df: pd.DataFrame, lookback: int = 60) -> dict:
             "61.8%": high - 0.618 * diff,
             "78.6%": high - 0.786 * diff,
             "100%":  low,
-            "161.8%": low - 0.618 * diff,
+            "161.8%": high + 0.618 * diff,
         },
         "high": high,
         "low": low,
@@ -334,6 +333,8 @@ def suggest_entry_points(df: pd.DataFrame, ticker: str = "") -> dict:
         current_price * 0.99,
     )
 
+    entry_low, entry_high = min(entry_low, entry_high), max(entry_low, entry_high)
+
     stop_loss = entry_low - 1.5 * atr_val
 
     # Cible 1 : plus haut Fibonacci récent si au-dessus du prix, sinon 2×ATR
@@ -387,7 +388,7 @@ def compute_fundamental_score(fund: dict) -> dict:
 
     def _f(key):
         try:
-            v = float(fund.get(key) or 0)
+            v = float(fund.get(key))
             return None if (v != v or abs(v) == float("inf")) else v
         except (TypeError, ValueError):
             return None
@@ -502,7 +503,6 @@ def compute_candle_score(df: pd.DataFrame) -> dict:
 
     row   = df.iloc[-1]
     prev  = df.iloc[-2]
-    prev2 = df.iloc[-3] if len(df) >= 3 else prev
 
     curr_open  = float(row["Open"]);  curr_close = float(row["Close"])
     curr_high  = float(row["High"]);  curr_low   = float(row["Low"])
@@ -531,9 +531,9 @@ def compute_candle_score(df: pd.DataFrame) -> dict:
 
     # ── B. Patterns sur 5 derniers jours (max 40 pts) ────────────────────────
     p = 0
-    window = min(5, len(df))
+    seen = set()
 
-    for k in range(1, window):
+    for k in range(1, min(5, len(df) - 2) + 1):
         c_row  = df.iloc[-k]
         p_row  = df.iloc[-k-1] if k+1 <= len(df) else c_row
         pp_row = df.iloc[-k-2] if k+2 <= len(df) else p_row
@@ -542,7 +542,6 @@ def compute_candle_score(df: pd.DataFrame) -> dict:
         c_h = float(c_row["High"]);  c_l = float(c_row["Low"])
         p_o = float(p_row["Open"]);  p_c = float(p_row["Close"])
         c_body    = abs(c_c - c_o)
-        p_body    = abs(p_c - p_o)
         low_wick  = min(c_o, c_c) - c_l
         up_wick   = c_h - max(c_o, c_c)
         atr_k     = float(c_row.get("ATR", c_h - c_l) or (c_h - c_l))
@@ -550,32 +549,32 @@ def compute_candle_score(df: pd.DataFrame) -> dict:
         label_sfx = "" if k == 1 else f" (J-{k})"
 
         # Bullish engulfing
-        if (not details.get("Engulfing haussier") and
+        if ("engulfing" not in seen and
                 c_c > c_o and p_c < p_o and c_o <= p_c and c_c >= p_o):
             pts = 15 if k <= 2 else 8
-            p += pts; details[f"Engulfing haussier{label_sfx}"] = "✅"
+            p += pts; details[f"Engulfing haussier{label_sfx}"] = "✅"; seen.add("engulfing")
 
         # Hammer
-        if (not details.get("Marteau") and
+        if ("marteau" not in seen and
                 c_body > 0 and low_wick > 2 * c_body and up_wick < c_body):
             pts = 10 if k <= 2 else 6
-            p += pts; details[f"Marteau{label_sfx}"] = "✅"
+            p += pts; details[f"Marteau{label_sfx}"] = "✅"; seen.add("marteau")
 
         # Morning star
         pp_o = float(pp_row["Open"]); pp_c = float(pp_row["Close"])
-        if (not details.get("Morning Star") and
+        if ("morning" not in seen and
                 pp_c < pp_o and
                 abs(p_c - p_o) < abs(pp_c - pp_o) * 0.5 and
                 c_c > c_o and c_c > (pp_o + pp_c) / 2):
             pts = 15 if k <= 2 else 8
-            p += pts; details[f"Morning Star{label_sfx}"] = "✅"
+            p += pts; details[f"Morning Star{label_sfx}"] = "✅"; seen.add("morning")
 
         # Marubozu haussier
-        if (not details.get("Marubozu haussier") and
+        if ("marubozu" not in seen and
                 c_c > c_o and c_body > atr_k * 0.8 and
                 up_wick < c_body * 0.1 and low_wick < c_body * 0.1):
             pts = 10 if k <= 2 else 6
-            p += pts; details[f"Marubozu{label_sfx}"] = "✅"
+            p += pts; details[f"Marubozu{label_sfx}"] = "✅"; seen.add("marubozu")
 
     score += min(p, 40)
 
@@ -650,7 +649,7 @@ def compute_anticipation_score(df: pd.DataFrame) -> dict:
         return 0
 
     # ── EMA200 (20 pts + 5 vélocité) ─────────────────────────────────────────
-    if "EMA200" in df.columns:
+    if "EMA200" in df.columns and pd.notna(row["EMA200"]):
         ema200 = float(df["EMA200"].iloc[-1] or current_price)
         if current_price >= ema200:
             score += 20; details["EMA200"] = "✅ Au-dessus"
@@ -697,7 +696,7 @@ def compute_anticipation_score(df: pd.DataFrame) -> dict:
         else:        score += 2  + vel; details["Fib résistance"] = f"— {d:.1f}% ({nearest_k}){vel_str}"
 
     # ── Golden cross (15 pts) ─────────────────────────────────────────────────
-    if "EMA50" in df.columns and "EMA200" in df.columns:
+    if "EMA50" in df.columns and "EMA200" in df.columns and pd.notna(row["EMA200"]):
         ema50_v  = float(df["EMA50"].iloc[-1]  or 0)
         ema200_v = float(df["EMA200"].iloc[-1] or 1)
         if ema50_v >= ema200_v:

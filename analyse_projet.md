@@ -15,7 +15,7 @@ L'architecture est propre et bien découpée en modules :
 | `app.py` | Routeur principal + UI Streamlit (toutes les pages) |
 | `config/universe.py` | Dictionnaires de tickers par marché |
 | `data/fetcher.py` | yfinance + cache DuckDB |
-| `data/demo_data.py` | Données simulées — fallback réseau pour les indices (page Marché) |
+| `data/demo_data.py` | Données simulées — plus utilisé depuis le 24/12/2026 |
 | `indicators/engine.py` | Calcul de tous les indicateurs techniques |
 | `screener/scanner.py` | Moteur de scan parallèle |
 | `ui/charts.py` | Graphiques Plotly interactifs |
@@ -23,7 +23,7 @@ L'architecture est propre et bien découpée en modules :
 ### Stack technique
 
 - **Frontend** : Streamlit 1.32+ avec thème sombre éclairci « Nuit bleue » personnalisé (IBM Plex, fond `#1b2436`, surfaces `#222d44`, texte `#eaf0fa`), déclaré via `.streamlit/config.toml` (`base = "dark"`)
-- **Données** : yfinance (OHLCV + fondamentaux), cache DuckDB local (TTL 4h OHLCV, 12h fondamentaux)
+- **Données** : yfinance (OHLCV + fondamentaux), cache DuckDB local (TTL 4h OHLCV, 48h fondamentaux)
 - **Indicateurs** : bibliothèque `ta` (Python Technical Analysis)
 - **Visualisation** : Plotly (chandeliers, bar charts, radar)
 - **Déploiement** : Docker Compose, healthcheck intégré, volume persistant pour DuckDB
@@ -150,20 +150,18 @@ fichiers:
     rôle: Collecte données yfinance + cache DuckDB
     cache:
       ohlcv_ttl: 4 heures
-      fundamentals_ttl: 12 heures
+      fundamentals_ttl: 48 heures
       stockage: volume Docker bourse_data → /app/data/db/market_data.db
     tables_duckdb:
       - ohlcv: ticker, date, open, high, low, close, volume, fetched_at
       - fundamentals: 26 colonnes (valorisation, rentabilité, dividende, etc.)
     fonctions:
-      - fetch_ohlcv(ticker, period, interval, force_refresh)
+      - fetch_ohlcv(ticker, interval, force_refresh)
+      - slice_period(df, period)
       - fetch_fundamentals(ticker, force_refresh)
-      - fetch_multiple_ohlcv(tickers, period, delay)
-      - get_current_price(ticker)
 
   - path: data/demo_data.py
-    rôle: Fallback réseau uniquement (generate_realistic_ohlcv pour les indices si yfinance KO)
-    note: "Mode démo supprimé (26/06/2026) — fichier conservé pour le fallback réseau page Marché"
+    rôle: Plus utilisé depuis le 24/12/2026 (candidat à la suppression)
 
   - path: indicators/engine.py
     rôle: Calcul de tous les indicateurs techniques
@@ -186,8 +184,8 @@ fichiers:
     rôle: Moteur de scan parallèle (ThreadPoolExecutor)
     status: Non branché à l'UI (scan séquentiel dans app.py)
     fonctions:
-      - scan_ticker(ticker, name, period)
-      - run_screener(ticker_dict, period, min_score, max_workers, progress_callback)
+      - scan_ticker(ticker, name, interval)
+      - run_screener(ticker_dict, interval, min_score, max_workers, progress_callback)
       - filter_screener_results(df, signal_filter, reversal_only, min_score, above_ema200, supertrend_bull)
       - get_top_opportunities(df, n)
 
@@ -236,7 +234,7 @@ pages_ui:
 
   marché:
     indices: 9 (CAC40, DAX, FTSE, SP500, Nasdaq, EuroStoxx, Gold, Oil, Bond10Y)
-    données: vrais tickers yfinance (^FCHI, ^GDAXI, ^GSPC, GC=F…), fallback generate_realistic_ohlcv si réseau KO
+    données: vrais tickers yfinance (^FCHI, ^GDAXI, ^GSPC, GC=F…), "Indisponible" si réseau KO
     analyse: CAC 40 avec score de tendance
 ```
 
@@ -319,4 +317,27 @@ Ajouter une page "Ma watchlist" où l'utilisateur peut épingler ses valeurs et 
 
 ---
 
-*Analyse générée le 26 juin 2026*
+## 6. Revue du 24 décembre 2026
+
+### ✅ Corrigé (lot 1)
+
+- EMA200 jamais calculée en journalier (6 mois chargés) : historique fixe de 2 ans, score technique de nouveau sur 100, plus de « +nan% » sur les cartes
+- Cache jamais renouvelé après expiration (`fetched_at` non mis à jour)
+- Période affichée ignorée par le cache
+- Écriture du cache en bloc : Accueil de 72 s à 22 s sur données simulées, hors temps réseau
+- Fondamentaux absents comptés comme 0 (dette inconnue = +10 pts)
+- Faux cours d'indices affichés si Yahoo échoue
+- Radar fondamental et dividende multipliés par 100
+- Zone d'entrée inversée, cible 2 sous le prix
+- Même figure de bougie comptée plusieurs fois, fenêtre de 4 jours au lieu de 5
+- Plantage de l'analyse sur un historique de moins de 60 séances
+- `numpy` 2 requis par `pyarrow`
+
+### À faire
+
+- Lot 2 : listes (CAC 40, PEA, tickers Euro Stoxx) et notation (Tendance / Rebond, PER compté deux fois, volume en séance, backtest multi-dates)
+- Lot 3 : filtres et préréglages, wording, cartes allégées, navigation mobile sans rechargement (maquette à valider avant)
+
+---
+
+*Analyse générée le 26 juin 2026, mise à jour le 24 décembre 2026*

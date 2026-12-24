@@ -20,6 +20,14 @@ Dashboard de suivi boursier avec screeners d'actions mondiaux basés sur des ana
 - `st.html()` utilisé à la place de `st.markdown(..., unsafe_allow_html=True)` pour le rendu des cartes HTML (section "Meilleures opportunités")
 - `@st.dialog` utilisé pour le graphique au clic sur les cartes opportunités
 
+## Hébergement et déploiement
+
+- Appli en ligne sur **Streamlit Community Cloud** (https://share.streamlit.io, connexion GitHub `fernang`), déployée depuis `fernang/stock-analyzer`, branche `main`, fichier `app.py`.
+- `make ship m="mon message"` : `git add -A` + commit + push sur `main`. Streamlit Cloud redéploie ensuite tout seul ; si un module modifié n'est pas pris en compte, menu ⋮ > Reboot.
+- Dépôt **public** : ne jamais committer de secret (`git add -A` envoie tout fichier non ignoré).
+- L'appli se met en veille sans visite ; son cache DuckDB est distinct du cache local et peut être perdu au redémarrage.
+- En local : `make up`, puis http://localhost:8501 (cache dans le volume Docker `bourse_data`).
+
 ## Système de scores (indicators/engine.py)
 
 3 scores indépendants (0-100), combinés en score global pondéré :
@@ -34,7 +42,8 @@ Dashboard de suivi boursier avec screeners d'actions mondiaux basés sur des ana
 
 - `entry_low` plafonné à `current_price` (évite les entrées au-dessus du prix actuel)
 - `target_1` = plus haut Fibonacci récent si au-dessus du prix, sinon `current_price + 2×ATR`
-- `target_2` = extension Fibonacci 161.8%
+- `target_2` = extension Fibonacci 161.8% au-dessus du plus haut (`high + 0.618 × amplitude`)
+- `entry_low` ≤ `entry_high` garanti (bornes triées)
 
 ## Sélecteurs Période / Timeframe (déplacés hors sidebar)
 
@@ -43,7 +52,9 @@ Les sélecteurs "Période" et "Timeframe" ont été retirés de la sidebar globa
 - **📰 Marché** : sélecteur "Période" (mêmes options, `key="period_marche"`) au-dessus du graphique CAC 40 — n'affecte que ce graphique (pas les métriques indices, fixées à 5j).
 - **📊 Screener** : sélecteur "Timeframe" (Journalier 1d/6mo, Hebdomadaire 1wk/2y, Mensuel 1mo/5y, `key="tf_screener"`) à côté de Marchés/Score minimum — passé à `run_screener` → `scan_ticker` → `fetch_ohlcv`, et aux cartes opportunités/graphiques du Screener.
 - **🏠 Accueil** : timeframe fixé en dur (journalier, 6mo/1d) pour les cartes Top PEA/CTO — pas de sélecteur, cohérent avec le libellé "Timeframe journalier" déjà affiché.
-Cache DuckDB différencié par interval : clé `TICKER_1wk` pour non-journalier.
+
+La période ne sert qu'à l'**affichage** : `fetch_ohlcv(ticker, interval)` télécharge toujours une profondeur fixe (`_HISTORY` : 1d → 2y, 1wk → 5y, 1mo → 10y), les indicateurs sont calculés dessus, puis `slice_period(df, period)` découpe le graphique. Ne jamais calculer d'indicateurs sur un historique déjà découpé (l'EMA200 demande 200 bougies).
+Clé de cache DuckDB : `TICKER|interval` (ex. `AAPL|1d`).
 
 ## Univers de valeurs (config/universe.py)
 
@@ -62,6 +73,10 @@ Point de vigilance : certains tickers pré-existants dans `EURO_STOXX50` (ex. `A
 ## Fiabilité du screener (data/fetcher.py, screener/scanner.py)
 
 - `_db_lock` (threading.Lock) dans `data/fetcher.py` sérialise tous les accès DuckDB (lecture cache + écriture) dans `fetch_ohlcv`/`fetch_fundamentals`. Nécessaire car `run_screener` interroge jusqu'à 8 threads en parallèle sur le même fichier DuckDB — sans verrou, les connexions concurrentes pouvaient entrer en conflit et faire échouer silencieusement une majorité des tickers (bug découvert après extension de l'univers à 262+ valeurs).
+- Écriture du cache en bloc (DataFrame enregistré dans DuckDB), pas de `executemany` (environ 80× plus lent). `fetched_at` est toujours écrit explicitement : `INSERT OR REPLACE` ne le renouvelle pas tout seul.
+- Donnée fondamentale absente = `None` → "N/D" et 0 point, jamais traitée comme 0. `dividend_yield` est stocké en fraction (yfinance donne `dividendYield` en %).
+- Page Marché : un indice injoignable affiche "Indisponible", jamais de valeur simulée.
+- `requirements.txt` : `numpy>=2` nécessaire au `pyarrow` installé avec Streamlit.
 - Les appels réseau yfinance restent hors verrou (seuls les accès disque DuckDB sont sérialisés) pour ne pas perdre le bénéfice du parallélisme.
 - Page Screener (app.py) : si `run_screener` renvoie un DataFrame vide, un `st.error` explicite s'affiche désormais (au lieu du `st.success "0 valeurs analysées"` silencieux d'avant).
 

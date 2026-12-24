@@ -4,7 +4,6 @@ Chandeliers japonais + indicateurs techniques superposés
 """
 
 import pandas as pd
-import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
@@ -246,11 +245,11 @@ def chart_fundamental_radar(fund: dict, ticker: str) -> go.Figure:
     pe = fund.get("pe_ratio")
     scores = [
         normalize(pe, 5, 40, inverse=True) if pe else 50,
-        normalize(fund.get("profit_margin", 0), -0.1, 0.4) * 100,
-        normalize(fund.get("revenue_growth", 0), -0.2, 0.5) * 100,
-        normalize(fund.get("current_ratio", 1), 0.5, 3),
-        normalize(fund.get("dividend_yield", 0), 0, 0.08) * 100,
-        normalize(fund.get("roe", 0), -0.1, 0.4) * 100,
+        normalize(fund.get("profit_margin"), -0.1, 0.4),
+        normalize(fund.get("revenue_growth"), -0.2, 0.5),
+        normalize(fund.get("current_ratio"), 0.5, 3),
+        normalize(fund.get("dividend_yield"), 0, 0.08),
+        normalize(fund.get("roe"), -0.1, 0.4),
     ]
 
     fig = go.Figure(go.Scatterpolar(

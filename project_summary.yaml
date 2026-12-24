@@ -1,0 +1,137 @@
+project:
+  name: bourse_analyzer
+  description: >
+    Dashboard de suivi boursier avec screeners d'actions mondiaux
+    basés sur des analyses techniques et macroéconomiques.
+  objective: >
+    Suivi de différents éléments des indices et actions,
+    avec plusieurs onglets proposant des screeners d'actions
+    mondiaux (analyse technique / macro).
+
+tech_stack:
+  language: Python
+  framework: "Streamlit >= 1.37.0"
+  notes:
+    - "st.html() utilisé à la place de st.markdown(..., unsafe_allow_html=True) pour les cartes HTML (Meilleures opportunités)"
+    - "@st.dialog utilisé pour le graphique au clic sur les cartes opportunités"
+    - "DuckDB comme cache local, accès sérialisé par un threading.Lock (_db_lock) car le screener interroge jusqu'à 8 threads en parallèle"
+
+pages:
+  - name: Accueil
+    description: >
+      Top 5 PEA (CAC40 + EuroStoxx) et Top 5 CTO (SP500 + Nasdaq),
+      scan automatique au chargement, cache 15 min en session_state,
+      bouton "Actualiser". Timeframe fixé (journalier, 6mo/1d).
+  - name: Analyse valeur
+    description: >
+      Analyse détaillée d'un ticker. Sélecteurs Marché/Valeur/Période
+      (1mo/3mo/6mo/1y/2y, key=period_analyse).
+  - name: Screener
+    description: >
+      Scan configurable avec filtres (Marchés, Score minimum, Timeframe
+      journalier/hebdo/mensuel). Sélecteur T/F/B/A pour le type d'analyse.
+      Bouton "Évaluer les KPIs" (corrélation score vs rendement J+10 sur 90j).
+      Score display_score calculé dynamiquement selon la sélection.
+  - name: Marché
+    description: >
+      Vue d'ensemble des indices, sélecteur Période (au-dessus du
+      graphique CAC 40 uniquement, key=period_marche).
+
+scoring_system:
+  location: indicators/engine.py
+  global_score: "round(tech*0.4 + fund*0.4 + candle*0.2), plafonné à 100"
+  scores:
+    technique:
+      weight: "40%"
+      components:
+        - "MACD (20)"
+        - "RSI (15)"
+        - "SuperTrend (20)"
+        - "Ichimoku (20)"
+        - "EMA Stack (15)"
+        - "Stochastique (10)"
+        - "Volumes (10)"
+      cap: 100
+    fondamental:
+      weight: "40%"
+      components:
+        - "PER valorisation (20)"
+        - "PER vs secteur (20)"
+        - "ROE + marge (20)"
+        - "Croissance CA (20)"
+        - "Dette/CP (10)"
+        - "Rating analyste (10)"
+    bougies:
+      weight: "20%"
+      components:
+        - "Contexte tendance/EMA50 (30)"
+        - "Patterns fenêtre 5j (40)"
+        - "Breakouts (30)"
+      cap: 100
+    anticipation:
+      components:
+        - "Proximité EMA200 (20)"
+        - "BB supérieure (18)"
+        - "Fib résistance (15)"
+        - "Golden Cross (15)"
+        - "EMA20>EMA50 (12)"
+        - "BB Squeeze (10)"
+        - "RSI zone élan (10)"
+      bonus: "vélocité +0 à +5 pts par niveau si le prix s'approche activement du déclencheur"
+  sector_benchmarks: "SECTOR_PE_BENCHMARKS dans engine.py"
+
+entry_points:
+  location: indicators/engine.py
+  entry_low: "plafonné à current_price"
+  target_1: "plus haut Fibonacci récent si au-dessus du prix, sinon current_price + 2xATR"
+  target_2: "extension Fibonacci 161.8%"
+
+universe:
+  location: config/universe.py
+  markets:
+    - "CAC 40 (France)"
+    - "Euro Stoxx 50 (UE)"
+    - "S&P 500 Top (US)"
+    - "Nasdaq Tech (US)"
+    - "DAX 40 (39 valeurs, Allemagne)"
+    - "MDAX Mid Cap (18 valeurs, Allemagne)"
+    - "FTSE MIB (40 valeurs, Italie)"
+    - "IBEX 35 (35 valeurs, Espagne)"
+    - "PSI (18 valeurs, Portugal)"
+    - "AEX (25 valeurs, Pays-Bas)"
+    - "BEL 20 (Belgique)"
+    - "SMI (20 valeurs, Suisse)"
+  known_issues:
+    - >
+      Certains tickers dans EURO_STOXX50 ressemblent à des codes RIC
+      Reuters plutôt qu'à des tickers yfinance valides (ex: ALVG.DE,
+      BASFN.DE, BAYER.DE, MUVGn.DE, RWEG.DE, SIEGn.DE, VOWGn.DE,
+      DTEGn.DE, TTEF.PA, PROSUS.AS) — non corrigés, à surveiller.
+
+reliability:
+  location: [data/fetcher.py, screener/scanner.py]
+  notes:
+    - "_db_lock sérialise les accès DuckDB (lecture cache + écriture) dans fetch_ohlcv/fetch_fundamentals"
+    - "Les appels réseau yfinance restent hors verrou pour conserver le parallélisme"
+    - "Page Screener : st.error explicite si run_screener renvoie un DataFrame vide"
+
+opportunity_cards:
+  features:
+    - "Score global affiché en haut à droite (couleur selon seuil)"
+    - "3 mini-barres de progression (T=bleu, F=violet, B=jaune)"
+    - "Badges marché (drapeau + indice) + secteur + market cap"
+    - "Boutons Graphique (dialog chart) et Détails (dialog fondamentaux + calendrier)"
+    - "Badges triggers verts : distance en % aux prochains déclencheurs (EMA200, BB sup., Fibonacci)"
+    - "Pas de badges de retournement (réservés à l'onglet Retournements)"
+  render_function: "_render_opp_card() dans app.py"
+
+mobile_navigation:
+  notes:
+    - "Barre de navigation fixe en bas d'écran (.mobile-bottom-nav), visible sous 768px, 4 liens (Accueil/Analyse/Screener/Marché)"
+    - "stToolbar masqué en CSS globale, ce qui masque aussi le bouton natif d'ouverture de la sidebar sur mobile (sidebar inaccessible < 768px)"
+    - "Navigation via ?nav=accueil|analyse|screener|marche, lu en haut du script, stocké dans session_state.nav_page"
+    - "Radio sidebar synchronisé via key=nav_page"
+
+collaboration_rules:
+  - "Confirmation explicite obligatoire avant toute modification de fichier ou de code"
+  - "CLAUDE.md mis à jour après chaque changement confirmé"

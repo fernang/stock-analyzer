@@ -8,7 +8,6 @@ import yfinance as yf
 import pandas as pd
 import duckdb
 import os
-import time
 import threading
 import logging
 from datetime import datetime, timedelta
@@ -25,6 +24,20 @@ DB_PATH = os.path.join(_DB_DIR, "market_data.db")
 # concurrentes multiples sur le même fichier (conflits de verrou possibles) ;
 # ce verrou sérialise tous les accès disque pour éviter des échecs silencieux.
 _db_lock = threading.Lock()
+
+# Profondeur téléchargée par timeframe : fixe, pour que l'EMA200 soit calculable
+# et que le cache ne dépende pas de la période affichée.
+_HISTORY = {"1d": "2y", "1wk": "5y", "1mo": "10y"}
+_PERIOD_MONTHS = {"1mo": 1, "3mo": 3, "6mo": 6, "1y": 12, "2y": 24, "5y": 60}
+
+
+def slice_period(df: pd.DataFrame, period: str) -> pd.DataFrame:
+    """Réduit un historique (indicateurs déjà calculés) à la période affichée."""
+    months = _PERIOD_MONTHS.get(period)
+    if df is None or df.empty or months is None:
+        return df
+    return df[df.index >= df.index[-1] - pd.DateOffset(months=months)]
+
 
 def get_db():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
@@ -76,16 +89,16 @@ def get_db():
     return conn
 
 
-def fetch_ohlcv(ticker: str, period: str = "1y", interval: str = "1d",
+def fetch_ohlcv(ticker: str, interval: str = "1d",
                 force_refresh: bool = False) -> Optional[pd.DataFrame]:
     """Récupère les données OHLCV avec cache DuckDB.
-    Le cache est différencié par interval : "AAPL_1wk" pour hebdo, "AAPL" pour journalier.
+    Renvoie toujours la profondeur _HISTORY ; utiliser slice_period pour l'affichage.
     Les accès DuckDB sont sérialisés (_db_lock) : appelée depuis 8 threads en
     parallèle par le screener, des connexions concurrentes sur le même fichier
     peuvent provoquer des conflits de verrou et faire échouer le fetch en silence.
     """
     # Clé de cache : inclut l'interval pour éviter les mélanges de timeframes
-    cache_key = ticker if interval == "1d" else f"{ticker}_{interval}"
+    cache_key = f"{ticker}|{interval}"
 
     if not force_refresh:
         with _db_lock:
@@ -110,7 +123,7 @@ def fetch_ohlcv(ticker: str, period: str = "1y", interval: str = "1d",
     # Appel réseau yfinance : hors verrou pour ne pas bloquer les autres threads
     try:
         stock = yf.Ticker(ticker)
-        df = stock.history(period=period, interval=interval, auto_adjust=True)
+        df = stock.history(period=_HISTORY[interval], interval=interval, auto_adjust=True)
         if df.empty:
             return None
 
@@ -122,16 +135,21 @@ def fetch_ohlcv(ticker: str, period: str = "1y", interval: str = "1d",
         logger.warning(f"Erreur fetch {ticker}: {e}")
         return None
 
-    rows = [(cache_key, str(idx.date()), row["Open"], row["High"],
-             row["Low"], row["Close"], int(row["Volume"]))
-            for idx, row in df.iterrows()]
+    rows = df.reset_index()
+    rows.columns = ["date", "open", "high", "low", "close", "volume"]
+    rows["date"] = rows["date"].dt.date
+    rows["volume"] = rows["volume"].astype("int64")
+    rows.insert(0, "ticker", cache_key)
 
     with _db_lock:
         conn = get_db()
         try:
-            conn.executemany(
-                "INSERT OR REPLACE INTO ohlcv (ticker, date, open, high, low, close, volume) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)", rows
+            conn.register("rows", rows)
+            conn.execute(
+                "INSERT OR REPLACE INTO ohlcv "
+                "(ticker, date, open, high, low, close, volume, fetched_at) "
+                "SELECT ticker, date, open, high, low, close, volume, ? FROM rows",
+                [datetime.now()]
             )
         except Exception as e:
             logger.warning(f"Erreur cache écriture {ticker}: {e}")
@@ -224,6 +242,13 @@ def _compute_from_statements(stock: "yf.Ticker") -> dict:
     return computed
 
 
+def _dividend_yield(safe):
+    """Rendement en fraction : yfinance donne dividendYield en % mais
+    trailingAnnualDividendYield en fraction."""
+    pct = safe("dividendYield")
+    return pct / 100 if pct is not None else safe("trailingAnnualDividendYield")
+
+
 def fetch_fundamentals(ticker: str, force_refresh: bool = False) -> dict:
     """Récupère les données fondamentales via yfinance.
     - Cache 48h (fondamentaux ne changent que trimestriellement)
@@ -284,7 +309,7 @@ def fetch_fundamentals(ticker: str, force_refresh: bool = False) -> dict:
             "current_ratio":    safe("currentRatio"),
             "revenue_growth":   safe("revenueGrowth"),
             "earnings_growth":  safe("earningsGrowth"),
-            "dividend_yield":   safe("dividendYield", "trailingAnnualDividendYield"),
+            "dividend_yield":   _dividend_yield(safe),
             "beta":             safe("beta"),
             "fifty_two_week_high": safe("fiftyTwoWeekHigh"),
             "fifty_two_week_low":  safe("fiftyTwoWeekLow"),
@@ -303,14 +328,15 @@ def fetch_fundamentals(ticker: str, force_refresh: bool = False) -> dict:
                     data[k] = v
                     logger.debug(f"{ticker} — {k} calculé depuis états financiers: {v:.4f}")
 
-        cols         = ", ".join(data.keys())
-        placeholders = ", ".join(["?" for _ in data])
+        record       = {**data, "fetched_at": datetime.now()}
+        cols         = ", ".join(record)
+        placeholders = ", ".join("?" for _ in record)
         with _db_lock:
             conn = get_db()
             try:
                 conn.execute(
                     f"INSERT OR REPLACE INTO fundamentals ({cols}) VALUES ({placeholders})",
-                    list(data.values())
+                    list(record.values())
                 )
             except Exception as e:
                 logger.warning(f"Erreur cache écriture fondamentaux {ticker}: {e}")
@@ -321,37 +347,3 @@ def fetch_fundamentals(ticker: str, force_refresh: bool = False) -> dict:
     except Exception as e:
         logger.warning(f"Erreur fondamentaux {ticker}: {e}")
         return {"ticker": ticker, "name": ticker}
-
-
-def fetch_multiple_ohlcv(tickers: list, period: str = "6mo", interval: str = "1d",
-                          delay: float = 0.2) -> dict:
-    """Récupère OHLCV pour une liste de tickers avec throttling."""
-    results = {}
-    for i, ticker in enumerate(tickers):
-        df = fetch_ohlcv(ticker, period=period, interval=interval)
-        if df is not None and not df.empty:
-            results[ticker] = df
-        if i % 10 == 9:
-            time.sleep(delay)
-    return results
-
-
-def get_current_price(ticker: str) -> dict:
-    """Prix actuel + variation du jour."""
-    try:
-        stock = yf.Ticker(ticker)
-        info = stock.fast_info
-        price = getattr(info, "last_price", None)
-        prev_close = getattr(info, "previous_close", None)
-        if price and prev_close:
-            change = price - prev_close
-            change_pct = (change / prev_close) * 100
-            return {
-                "price": price,
-                "change": change,
-                "change_pct": change_pct,
-                "prev_close": prev_close,
-            }
-    except Exception:
-        pass
-    return {"price": None, "change": 0, "change_pct": 0}

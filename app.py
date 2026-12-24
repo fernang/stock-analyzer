@@ -9,7 +9,6 @@ Lancez avec : streamlit run app.py
 
 import streamlit as st
 import pandas as pd
-import numpy as np
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -143,10 +142,8 @@ footer { visibility: hidden; }
 """, unsafe_allow_html=True)
 
 # ── Imports ──────────────────────────────────────────────────────────────────
-from data.fetcher import fetch_ohlcv, fetch_fundamentals
-from data.demo_data import generate_realistic_ohlcv
-from indicators.engine import (compute_all_indicators, compute_trend_score, suggest_entry_points,
-                                compute_fundamental_score, compute_candle_score, compute_global_score)
+from data.fetcher import fetch_ohlcv, fetch_fundamentals, slice_period
+from indicators.engine import (compute_all_indicators, compute_trend_score, suggest_entry_points)
 from ui.charts import chart_candlestick_full, chart_screener_scores, chart_fundamental_radar
 from config.universe import MARKET_GROUPS, TICKER_MARKET, CAC40, EURO_STOXX50, SP500_TOP, NASDAQ100_TECH
 from screener.scanner import run_screener
@@ -166,9 +163,9 @@ SIGNAL_COLORS = {
 }
 
 
-def load_data(ticker, period="6mo"):
+def load_data(ticker):
     """Charge les données depuis yfinance (cache DuckDB). Lève une erreur si indisponible."""
-    df = fetch_ohlcv(ticker, period=period)
+    df = fetch_ohlcv(ticker)
     fund = fetch_fundamentals(ticker)
     return df, fund
 
@@ -331,11 +328,11 @@ def _render_opp_card(col, row, idx, medal, tf_period, tf_interval):
 def _show_chart_dialog(ticker_sym, ticker_name, tf_period, tf_interval):
     st.markdown(f"**{ticker_name}** `{ticker_sym}`")
     with st.spinner("Chargement..."):
-        df_c = fetch_ohlcv(ticker_sym, period=tf_period, interval=tf_interval)
+        df_c = fetch_ohlcv(ticker_sym, interval=tf_interval)
     if df_c is None or df_c.empty:
         st.error("Données indisponibles.")
         return
-    df_c = compute_all_indicators(df_c)
+    df_c = slice_period(compute_all_indicators(df_c), tf_period)
     import streamlit as _st
     _st.plotly_chart(chart_candlestick_full(df_c, ticker_sym), use_container_width=True)
 
@@ -446,7 +443,7 @@ if page == "🏠 Accueil":
     # Scan PEA
     if "home_pea" not in st.session_state or _needs_refresh("home_pea"):
         with st.spinner("Scan PEA (CAC40 + EuroStoxx)..."):
-            df_pea = run_screener(PEA_UNIVERSE, period="6mo", interval="1d", max_workers=10)
+            df_pea = run_screener(PEA_UNIVERSE, interval="1d", max_workers=10)
         st.session_state["home_pea"]    = df_pea
         st.session_state["home_pea_ts"] = _time.time()
     else:
@@ -455,7 +452,7 @@ if page == "🏠 Accueil":
     # Scan CTO
     if "home_cto" not in st.session_state or _needs_refresh("home_cto"):
         with st.spinner("Scan CTO (S&P500 + Nasdaq)..."):
-            df_cto = run_screener(CTO_UNIVERSE, period="6mo", interval="1d", max_workers=10)
+            df_cto = run_screener(CTO_UNIVERSE, interval="1d", max_workers=10)
         st.session_state["home_cto"]    = df_cto
         st.session_state["home_cto_ts"] = _time.time()
     else:
@@ -508,10 +505,14 @@ elif page == "🔍 Analyse valeur":
         show_ichi = c4.checkbox("Ichimoku", False)
 
     with st.spinner(f"Analyse de {ticker}..."):
-        df_raw, fund = load_data(ticker, period=period)
+        df_raw, fund = load_data(ticker)
 
     if df_raw is None or df_raw.empty:
         st.error(f"Impossible de charger {ticker}.")
+        st.stop()
+    if len(df_raw) < 60:
+        st.error(f"Historique trop court pour analyser {ticker} : "
+                 f"{len(df_raw)} séances disponibles, 60 nécessaires.")
         st.stop()
 
     df = compute_all_indicators(df_raw)
@@ -545,7 +546,7 @@ elif page == "🔍 Analyse valeur":
     if l52: m6.metric("52W Low",  f"{l52:.2f}", f"{(current_price/l52-1)*100:+.1f}%")
 
     st.markdown("---")
-    fig = chart_candlestick_full(df, ticker, show_emas=show_emas, show_bollinger=show_bb,
+    fig = chart_candlestick_full(slice_period(df, period), ticker, show_emas=show_emas, show_bollinger=show_bb,
                                   show_supertrend=show_st, show_ichimoku=show_ichi, period_label=period)
     st.plotly_chart(fig, use_container_width=True)
 
@@ -588,7 +589,7 @@ elif page == "🔍 Analyse valeur":
                 ("Rentabilité",  [("Marge nette", "profit_margin", "%", 100), ("ROE", "roe", "%", 100),
                                   ("ROA", "roa", "%", 100)]),
                 ("Croissance",   [("Croissance CA", "revenue_growth", "%", 100),
-                                  ("Dette/FP", "debt_to_equity", "×", 1),
+                                  ("Dette/CP", "debt_to_equity", "%", 1),
                                   ("Dividende", "dividend_yield", "%", 100), ("Beta", "beta", "", 1)]),
             ]:
                 st.markdown(f"**{section}**")
@@ -687,7 +688,6 @@ elif page == "📊 Screener":
 
         df_scan = run_screener(
             universe,
-            period=tf_period,
             interval=tf_interval,
             max_workers=8,
             progress_callback=on_progress,
@@ -860,33 +860,31 @@ elif page == "📊 Screener":
 elif page == "📰 Marché":
     st.markdown("<h1 style='margin-bottom:4px'>📰 Vue d'ensemble du marché</h1>", unsafe_allow_html=True)
 
-    # Mapping label → (ticker yfinance, prix_démo, trend_démo, vol_démo)
+    # (libellé, ticker yfinance)
     INDICES_CFG = [
-        ("🇫🇷 CAC 40",      "^FCHI",     7800,  0.0002,  0.010),
-        ("🇩🇪 DAX",          "^GDAXI",   18200,  0.0003,  0.011),
-        ("🇬🇧 FTSE 100",     "^FTSE",     8050,  0.0001,  0.009),
-        ("🇺🇸 S&P 500",      "^GSPC",     5280,  0.0004,  0.010),
-        ("🇺🇸 Nasdaq 100",   "^NDX",     18500,  0.0005,  0.013),
-        ("🌍 Euro Stoxx 50", "^STOXX50E", 5020,  0.0002,  0.010),
-        ("💰 Gold",           "GC=F",     2340,  0.0001,  0.008),
-        ("🛢️ WTI Oil",       "CL=F",       78, -0.0001,  0.015),
-        ("🇺🇸 Bond 10Y",     "^TNX",      4.35, -0.0002,  0.005),
+        ("🇫🇷 CAC 40",      "^FCHI"),
+        ("🇩🇪 DAX",          "^GDAXI"),
+        ("🇬🇧 FTSE 100",     "^FTSE"),
+        ("🇺🇸 S&P 500",      "^GSPC"),
+        ("🇺🇸 Nasdaq 100",   "^NDX"),
+        ("🌍 Euro Stoxx 50", "^STOXX50E"),
+        ("💰 Gold",           "GC=F"),
+        ("🛢️ WTI Oil",       "CL=F"),
+        ("🇺🇸 Bond 10Y",     "^TNX"),
     ]
 
     st.markdown("### Indices & Matières premières")
     cols = st.columns(3)
-    for i, (label, ticker_idx, base, trend, vol) in enumerate(INDICES_CFG):
+    for i, (label, ticker_idx) in enumerate(INDICES_CFG):
         try:
-            df_idx, _ = load_data(ticker_idx, period="5d")
+            df_idx, _ = load_data(ticker_idx)
             if df_idx is None or len(df_idx) < 2:
                 raise ValueError("Données insuffisantes")
             price = df_idx["Close"].iloc[-1]
             chg   = (df_idx["Close"].iloc[-1] - df_idx["Close"].iloc[-2]) / df_idx["Close"].iloc[-2] * 100
         except Exception:
-            # Fallback si yfinance indisponible
-            df_idx = generate_realistic_ohlcv(ticker_idx, days=5, start_price=base, trend=trend, volatility=vol)
-            price = df_idx["Close"].iloc[-1]
-            chg   = (df_idx["Close"].iloc[-1] - df_idx["Close"].iloc[-2]) / df_idx["Close"].iloc[-2] * 100
+            cols[i % 3].metric(label, "Indisponible")
+            continue
         cols[i % 3].metric(label, f"{price:,.2f}", f"{chg:+.2f}%")
 
     st.markdown("---")
@@ -896,7 +894,7 @@ elif page == "📰 Marché":
     with col_period_m:
         period = st.selectbox("Période", ["1mo", "3mo", "6mo", "1y", "2y"], index=2, key="period_marche")
 
-    df_cac_raw, _ = load_data("^FCHI", period=period)
+    df_cac_raw, _ = load_data("^FCHI")
     if df_cac_raw is None or len(df_cac_raw) < 60:
         st.error("Impossible de charger les données du CAC 40. Vérifiez votre connexion.")
         st.stop()
@@ -905,7 +903,7 @@ elif page == "📰 Marché":
 
     col_c1, col_c2 = st.columns([3, 1])
     with col_c1:
-        fig_cac = chart_candlestick_full(df_cac_ind, "CAC 40", show_emas=True,
+        fig_cac = chart_candlestick_full(slice_period(df_cac_ind, period), "CAC 40", show_emas=True,
                                           show_bollinger=True, show_supertrend=True, period_label=period)
         st.plotly_chart(fig_cac, use_container_width=True)
     with col_c2:

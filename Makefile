@@ -1,6 +1,6 @@
 # ─── Bourse Analyzer — Commandes Docker ───────────────────────────────────
 
-.PHONY: build up down restart logs shell clean
+.PHONY: build up dev down restart logs shell clean rebuild ship
 
 ## Construire l'image
 build:
@@ -44,3 +44,12 @@ rebuild:
 	docker compose build --no-cache
 	docker compose up -d
 	@echo "✅ Rebuild terminé — http://localhost:8501"
+
+## Envoyer les modifications sur GitHub (Streamlit Cloud se met à jour ensuite)
+## Usage : make ship m="mon message"
+ship:
+	@test -n "$(m)" || (echo "Usage : make ship m=\"mon message\"" && exit 1)
+	git add -A
+	git status --short
+	git commit -m "$(m)"
+	git push origin main

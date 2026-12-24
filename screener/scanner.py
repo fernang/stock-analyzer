@@ -5,13 +5,11 @@ ou en retournement avec score de conviction.
 """
 
 import pandas as pd
-import numpy as np
 import logging
 from typing import Optional
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from data.fetcher import fetch_ohlcv, fetch_fundamentals
-from data.demo_data import get_demo_ohlcv
 from indicators.engine import (compute_all_indicators, compute_trend_score, suggest_entry_points,
                                 compute_fundamental_score, compute_candle_score,
                                 compute_anticipation_score, compute_global_score)
@@ -36,11 +34,10 @@ SIGNAL_COLORS = {
 }
 
 
-def scan_ticker(ticker: str, name: str, period: str = "6mo", interval: str = "1d",
-                use_demo: bool = False) -> Optional[dict]:
+def scan_ticker(ticker: str, name: str, interval: str = "1d") -> Optional[dict]:
     """Analyse un ticker et retourne son score + signaux."""
     try:
-        df = get_demo_ohlcv(ticker, period=period) if use_demo else fetch_ohlcv(ticker, period=period, interval=interval)
+        df = fetch_ohlcv(ticker, interval=interval)
         if df is None or len(df) < 60:
             return None
 
@@ -142,9 +139,8 @@ def scan_ticker(ticker: str, name: str, period: str = "6mo", interval: str = "1d
         return None
 
 
-def run_screener(ticker_dict: dict, period: str = "6mo", interval: str = "1d",
+def run_screener(ticker_dict: dict, interval: str = "1d",
                  min_score: int = 0, max_workers: int = 8,
-                 use_demo: bool = False,
                  progress_callback=None) -> pd.DataFrame:
     """
     Lance le scan en parallèle sur tout l'univers.
@@ -157,7 +153,7 @@ def run_screener(ticker_dict: dict, period: str = "6mo", interval: str = "1d",
 
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         futures = {
-            executor.submit(scan_ticker, ticker, name, period, interval, use_demo): (ticker, name)
+            executor.submit(scan_ticker, ticker, name, interval): (ticker, name)
             for ticker, name in tickers
         }
         for future in as_completed(futures):

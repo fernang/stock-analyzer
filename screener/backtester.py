@@ -34,7 +34,7 @@ def _backtest_one(ticker: str, name: str, cutoff: pd.Timestamp,
                   forward_days: int = 10) -> dict | None:
     """Calcule les scores à la date cutoff et le rendement réel à +forward_days."""
     try:
-        df = fetch_ohlcv(ticker, period="1y", interval="1d")
+        df = fetch_ohlcv(ticker)
         if df is None or len(df) < 80:
             return None
 
