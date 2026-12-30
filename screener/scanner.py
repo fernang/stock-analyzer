@@ -12,17 +12,18 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from data.fetcher import fetch_ohlcv, fetch_fundamentals
 from indicators.engine import (compute_all_indicators, compute_trend_score, suggest_entry_points,
                                 compute_fundamental_score, compute_candle_score,
-                                compute_anticipation_score, compute_global_score)
+                                compute_anticipation_score, compute_rebound_score,
+                                combine_scores, signal_from_score)
 
 logger = logging.getLogger(__name__)
 
 
 SIGNAL_LABELS = {
-    "strong_buy": "🟢 Fort achat",
-    "buy": "🟡 Achat",
+    "strong_buy": "🟢 Très favorable",
+    "buy": "🟡 Favorable",
     "neutral": "⚪ Neutre",
-    "sell": "🟠 Vente",
-    "strong_sell": "🔴 Fort vente",
+    "sell": "🟠 Défavorable",
+    "strong_sell": "🔴 Très défavorable",
 }
 
 SIGNAL_COLORS = {
@@ -48,24 +49,15 @@ def scan_ticker(ticker: str, name: str, interval: str = "1d") -> Optional[dict]:
         fund_data   = compute_fundamental_score(fund)
         candle_data = compute_candle_score(df)
         antici_data = compute_anticipation_score(df)
+        rebound_data = compute_rebound_score(df)
 
         score_tech   = tech_data["score"]
         score_fund   = fund_data["score"]
         score_candle = candle_data["score"]
         score_antici = antici_data["score"]
 
-        # Fondamentaux disponibles si au moins 2 champs ont une vraie valeur
-        fund_available = sum(
-            1 for v in fund_data["details"].values() if "N/D" not in str(v)
-        ) >= 2
-        score_global = compute_global_score(score_tech, score_fund, score_candle, fund_available)
-
-        # Signal basé sur le score global
-        if score_global >= 70:   global_signal = "strong_buy"
-        elif score_global >= 55: global_signal = "buy"
-        elif score_global >= 40: global_signal = "neutral"
-        elif score_global >= 25: global_signal = "sell"
-        else:                    global_signal = "strong_sell"
+        score_global  = combine_scores({"tech": score_tech, "fund": score_fund, "candle": score_candle})
+        global_signal = signal_from_score(score_global)
 
         row = df.iloc[-1]
         prev_row = df.iloc[-2] if len(df) > 1 else row
@@ -77,15 +69,15 @@ def scan_ticker(ticker: str, name: str, interval: str = "1d") -> Optional[dict]:
         # Détection de retournement
         reversal_signals = []
         if df["ST_flip_up"].iloc[-3:].any():
-            reversal_signals.append("SuperTrend flip ↑")
+            reversal_signals.append("SuperTrend repasse haussier")
         if df["MACD_bullish_cross"].iloc[-3:].any():
-            reversal_signals.append("MACD cross ↑")
+            reversal_signals.append("MACD croise à la hausse")
         if df["ICH_tk_cross_bull"].iloc[-5:].any():
-            reversal_signals.append("Ichimoku TK ↑")
+            reversal_signals.append("Ichimoku croise à la hausse")
         if df["EMA_golden_cross"].iloc[-5:].any():
-            reversal_signals.append("Golden Cross ✨")
+            reversal_signals.append("Croisement EMA50/200")
         if df["STOCH_bull_cross"].iloc[-3:].any():
-            reversal_signals.append("Stoch oversold ↑")
+            reversal_signals.append("Stochastique sort de survente")
 
         # Market cap formatée
         market_cap = fund.get("market_cap")
@@ -108,6 +100,7 @@ def scan_ticker(ticker: str, name: str, interval: str = "1d") -> Optional[dict]:
             "score_fund":    score_fund,
             "score_candle":  score_candle,
             "score_antici":  score_antici,
+            "score_rebound": rebound_data["score"],
             "triggers":      antici_data.get("triggers", []),
             # signal basé sur score global
             "signal":        global_signal,
@@ -118,8 +111,7 @@ def scan_ticker(ticker: str, name: str, interval: str = "1d") -> Optional[dict]:
             "details_fund":   fund_data["details"],
             "details_candle": candle_data["details"],
             "details_antici": antici_data["details"],
-            # rétrocompat
-            "details":       tech_data["details"],
+            "details_rebound": rebound_data["details"],
             "entry":         entry,
             "rsi":           round(row.get("RSI", 0), 1),
             "macd_hist":     round(row.get("MACD_hist", 0), 4),
@@ -127,7 +119,16 @@ def scan_ticker(ticker: str, name: str, interval: str = "1d") -> Optional[dict]:
             "ichimoku_signal": row.get("ICH_signal", "neutral"),
             "above_ema200":  row.get("EMA_trend_200") == "bull",
             "bb_squeeze":    bool(row.get("BB_squeeze", False)),
-            "volume":        int(row.get("Volume", 0)),
+            # critères de recherche
+            "turnover":      float((df["Close"] * df["Volume"]).iloc[-21:-1].mean()),
+            "dist_high":     round((current_price / df["High"][df.index >= df.index[-1] - pd.DateOffset(years=1)].max() - 1) * 100, 1),
+            "market_cap":    fund.get("market_cap"),
+            "pe_ratio":      fund.get("pe_ratio"),
+            "roe":           fund.get("roe"),
+            "dividend_yield": fund.get("dividend_yield"),
+            # affichage
+            "spark":         df["Close"].iloc[-60:].round(4).tolist(),
+            "last_bar":      df.index[-1],
             # fondamentaux
             "sector":        fund.get("sector", "—"),
             "market_cap_str": cap_str,
@@ -170,39 +171,3 @@ def run_screener(ticker_dict: dict, interval: str = "1d",
     df = pd.DataFrame(results)
     df = df.sort_values("score", ascending=False).reset_index(drop=True)
     return df
-
-
-def filter_screener_results(df: pd.DataFrame,
-                             signal_filter: Optional[list] = None,
-                             reversal_only: bool = False,
-                             min_score: int = 0,
-                             above_ema200: Optional[bool] = None,
-                             supertrend_bull: Optional[bool] = None) -> pd.DataFrame:
-    """Filtre les résultats du screener selon les critères choisis."""
-    result = df.copy()
-
-    if signal_filter:
-        result = result[result["signal"].isin(signal_filter)]
-
-    if reversal_only:
-        result = result[result["is_reversal"] == True]
-
-    if min_score > 0:
-        result = result[result["score"] >= min_score]
-
-    if above_ema200 is not None:
-        result = result[result["above_ema200"] == above_ema200]
-
-    if supertrend_bull is not None:
-        result = result[result["supertrend_bull"] == supertrend_bull]
-
-    return result.reset_index(drop=True)
-
-
-def get_top_opportunities(df: pd.DataFrame, n: int = 10) -> pd.DataFrame:
-    """Retourne les N meilleures opportunités."""
-    buy_signals = ["strong_buy", "buy"]
-    filtered = df[df["signal"].isin(buy_signals)].copy()
-    # Bonus pour les retournements récents
-    filtered["adjusted_score"] = filtered["score"] + filtered["is_reversal"].astype(int) * 5
-    return filtered.nlargest(n, "adjusted_score").reset_index(drop=True)

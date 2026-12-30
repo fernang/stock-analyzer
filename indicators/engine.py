@@ -222,9 +222,41 @@ def compute_all_indicators(df: pd.DataFrame) -> pd.DataFrame:
     return result
 
 
+# ─── Barème commun ────────────────────────────────────────────────────────────
+
+SCORE_WEIGHTS = {"tech": 0.40, "fund": 0.40, "candle": 0.20, "antici": 0.20, "rebound": 0.20}
+
+
+def signal_from_score(score: float) -> str:
+    if score >= 70: return "strong_buy"
+    if score >= 55: return "buy"
+    if score >= 40: return "neutral"
+    if score >= 25: return "sell"
+    return "strong_sell"
+
+
+def combine_scores(scores: dict) -> int:
+    """Moyenne pondérée (SCORE_WEIGHTS) des scores fournis, en ignorant les absents."""
+    known = {k: v for k, v in scores.items() if v is not None and not pd.isna(v)}
+    total = sum(SCORE_WEIGHTS[k] for k in known)
+    return round(sum(SCORE_WEIGHTS[k] * v for k, v in known.items()) / total) if total else 0
+
+
+def _volume_ratio(df: pd.DataFrame) -> float | None:
+    """Volume de la dernière bougie terminée / moyenne des 20 précédentes.
+    La bougie en cours est ignorée : son volume est partiel."""
+    if len(df) < 23:
+        return None
+    step = df.index.to_series().diff().median()
+    done = df["Volume"].iloc[:-1] if df.index[-1] + step > pd.Timestamp.now() else df["Volume"]
+    avg  = done.iloc[-21:-1].mean()
+    return float(done.iloc[-1] / avg) if avg > 0 else None
+
+
 # ─── Score de tendance ────────────────────────────────────────────────────────
 
 def compute_trend_score(df: pd.DataFrame) -> dict:
+    """Force de la tendance 0-100. La survente n'y rapporte aucun point (voir le score rebond)."""
     if df is None or len(df) < 10:
         return {"score": 0, "signal": "insufficient_data", "details": {}}
 
@@ -232,25 +264,15 @@ def compute_trend_score(df: pd.DataFrame) -> dict:
     details = {}
     score   = 0
 
-    # MACD (20 pts)
-    if row.get("MACD_trend") == "bullish":
-        score += 10; details["MACD"] = "✅ Bullish"
+    # EMA (25 pts)
+    if row.get("EMA_bull_stack", False):
+        score += 25; details["Moyennes mobiles"] = "✅ Parfaitement alignées"
+    elif row.get("EMA_trend_200") == "bull":
+        score += 13; details["Moyennes mobiles"] = "⚠️ Au-dessus de l'EMA200"
+    elif pd.isna(row.get("EMA200", np.nan)):
+        details["Moyennes mobiles"] = "— Historique trop court"
     else:
-        details["MACD"] = "❌ Bearish"
-
-    if row.get("MACD_momentum") == "increasing":
-        score += 10; details["MACD momentum"] = "✅ Croissant"
-    else:
-        details["MACD momentum"] = "❌ Décroissant"
-
-    # RSI (15 pts)
-    rsi_val = row.get("RSI", 50)
-    if 40 < rsi_val < 70:
-        score += 15; details["RSI"] = f"✅ {rsi_val:.0f} (zone saine)"
-    elif rsi_val <= 40:
-        score += 8;  details["RSI"] = f"⚠️ {rsi_val:.0f} (survente)"
-    else:
-        details["RSI"] = f"❌ {rsi_val:.0f} (surachat)"
+        details["Moyennes mobiles"] = "❌ Sous l'EMA200"
 
     # SuperTrend (20 pts)
     if row.get("ST_bullish", False):
@@ -261,53 +283,85 @@ def compute_trend_score(df: pd.DataFrame) -> dict:
     # Ichimoku (20 pts)
     ich = row.get("ICH_signal", "neutral")
     if ich == "bullish":
-        score += 15; details["Ichimoku"] = "✅ Au-dessus du nuage"
+        score += 20; details["Ichimoku"] = "✅ Au-dessus du nuage"
     elif ich == "neutral":
-        score += 5;  details["Ichimoku"] = "⚠️ Dans le nuage"
+        score += 7;  details["Ichimoku"] = "⚠️ Neutre"
     else:
-        details["Ichimoku"] = "❌ En-dessous du nuage"
+        details["Ichimoku"] = "❌ Sous le nuage"
 
-    if df["ICH_tk_cross_bull"].iloc[-5:].any():
-        score += 5; details["TK Cross"] = "✅ Croisement récent"
-
-    # EMA Stack (15 pts)
-    if row.get("EMA_bull_stack", False):
-        score += 15; details["EMA Stack"] = "✅ Stack haussier parfait"
-    elif row.get("EMA_trend_200") == "bull":
-        score += 8;  details["EMA Stack"] = "⚠️ Au-dessus EMA200"
+    # MACD (15 pts)
+    if row.get("MACD_trend") == "bullish":
+        score += 10; details["MACD"] = "✅ Haussier"
     else:
-        details["EMA Stack"] = "❌ En-dessous EMA200"
-
-    # Stochastique (10 pts)
-    if row.get("STOCH_oversold", False):
-        score += 10; details["Stoch"] = "✅ Survente (rebond potentiel)"
-    elif row.get("STOCH_overbought", False):
-        details["Stoch"] = "❌ Surachat"
+        details["MACD"] = "❌ Baissier"
+    if row.get("MACD_momentum") == "increasing":
+        score += 5; details["Élan du MACD"] = "✅ Croissant"
     else:
-        score += 5;  details["Stoch"] = "⚠️ Zone neutre"
+        details["Élan du MACD"] = "❌ Décroissant"
 
-    # Volumes (10 pts)
-    if "Volume" in df.columns and len(df) >= 20:
-        vol_current = float(row.get("Volume", 0))
-        vol_avg20   = float(df["Volume"].iloc[-20:].mean())
-        if vol_avg20 > 0:
-            vol_ratio = vol_current / vol_avg20
-            if vol_ratio > 1.2:
-                score += 10; details["Volume"] = f"✅ Fort ({vol_ratio:.1f}× moy.)"
-            elif vol_ratio > 0.8:
-                score += 5;  details["Volume"] = f"⚠️ Normal ({vol_ratio:.1f}× moy.)"
-            else:
-                details["Volume"] = f"❌ Faible ({vol_ratio:.1f}× moy.)"
+    # RSI (10 pts)
+    rsi_val = row.get("RSI", 50)
+    if 50 <= rsi_val <= 70:
+        score += 10; details["RSI"] = f"✅ {rsi_val:.0f} (acheteurs dominants)"
+    elif rsi_val > 70:
+        score += 5;  details["RSI"] = f"⚠️ {rsi_val:.0f} (surchauffe)"
+    elif rsi_val >= 45:
+        score += 4;  details["RSI"] = f"⚠️ {rsi_val:.0f} (neutre)"
+    else:
+        details["RSI"] = f"❌ {rsi_val:.0f} (vendeurs dominants)"
 
-    score = min(score, 100)
+    # Volume (10 pts)
+    ratio = _volume_ratio(df)
+    if ratio is not None:
+        if ratio > 1.2:
+            score += 10; details["Volume"] = f"✅ Fort ({ratio:.1f}× la moyenne)"
+        elif ratio > 0.8:
+            score += 5;  details["Volume"] = f"⚠️ Normal ({ratio:.1f}× la moyenne)"
+        else:
+            details["Volume"] = f"❌ Faible ({ratio:.1f}× la moyenne)"
 
-    if score >= 70:   signal = "strong_buy"
-    elif score >= 55: signal = "buy"
-    elif score >= 40: signal = "neutral"
-    elif score >= 25: signal = "sell"
-    else:             signal = "strong_sell"
+    return {"score": score, "signal": signal_from_score(score), "details": details}
 
-    return {"score": score, "signal": signal, "details": details}
+
+# ─── Score de rebond ──────────────────────────────────────────────────────────
+
+def compute_rebound_score(df: pd.DataFrame) -> dict:
+    """Potentiel de rebond 0-100 : le titre a-t-il trop baissé, et commence-t-il à remonter ?"""
+    if df is None or len(df) < 60:
+        return {"score": 0, "signal": "insufficient_data", "details": {}}
+
+    row     = df.iloc[-1]
+    recent  = df.iloc[-5:]
+    details = {}
+    score   = 0
+
+    # Excès de baisse sur les 5 dernières bougies (55 pts)
+    rsi_min = recent["RSI"].min()
+    if rsi_min < 30:   score += 25; details["RSI"] = f"✅ Descendu à {rsi_min:.0f} (survente)"
+    elif rsi_min < 40: score += 12; details["RSI"] = f"⚠️ Descendu à {rsi_min:.0f}"
+    else:              details["RSI"] = f"❌ {rsi_min:.0f} (pas de survente)"
+
+    if (recent["STOCH_K"] < 20).any():
+        score += 15; details["Stochastique"] = "✅ Survente récente"
+    else:
+        details["Stochastique"] = "❌ Pas de survente"
+
+    if (recent["Low"] <= recent["BB_lower"]).any():
+        score += 15; details["Bollinger"] = "✅ Bande basse touchée"
+    else:
+        details["Bollinger"] = "❌ Bande basse non touchée"
+
+    # Signes de reprise : ne comptent que s'il y a eu un excès de baisse (30 pts)
+    if score:
+        if recent["STOCH_bull_cross"].any():
+            score += 15; details["Reprise"] = "✅ Croisement haussier du stochastique"
+        if row["Close"] > df["High"].iloc[-2]:
+            score += 15; details["Clôture"] = "✅ Au-dessus du plus haut de la veille"
+        # Repli dans une tendance de fond haussière (15 pts)
+        if pd.notna(row["EMA200"]) and row["Close"] > row["EMA200"]:
+            score += 15; details["Tendance de fond"] = "✅ Repli au-dessus de l'EMA200"
+
+    return {"score": score, "signal": signal_from_score(score), "details": details}
 
 
 # ─── Points d'entrée ──────────────────────────────────────────────────────────
@@ -379,12 +433,9 @@ SECTOR_PE_BENCHMARKS = {
 
 
 def compute_fundamental_score(fund: dict) -> dict:
-    """Score fondamental 0-100 basé sur PER, ROE, croissance, dette, rating."""
-    if not fund:
-        return {"score": 0, "signal": "insufficient_data", "details": {}}
-
-    score   = 0
-    details = {}
+    """Score fondamental 0-100, ramené aux seuls critères disponibles.
+    Renvoie score=None si moins de 3 critères sont connus."""
+    points, details = [], {}   # points : [(obtenus, maximum)]
 
     def _f(key):
         try:
@@ -393,102 +444,53 @@ def compute_fundamental_score(fund: dict) -> dict:
         except (TypeError, ValueError):
             return None
 
-    pe     = _f("pe_ratio")
-    roe    = _f("roe")
-    margin = _f("profit_margin")
-    growth = _f("revenue_growth")
-    de     = _f("debt_to_equity")
-    rating = str(fund.get("analyst_rating") or "—").lower().strip()
+    def grade(label, value, steps, maximum, text):
+        """steps : [(condition, points)], première condition vraie retenue."""
+        if value is None:
+            details[label] = "— N/D"; return
+        pts = next((p for ok, p in steps if ok), 0)
+        points.append((pts, maximum))
+        icon = "✅" if pts >= 0.75 * maximum else "⚠️" if pts >= 0.35 * maximum else "❌"
+        details[label] = f"{icon} {text}"
+
     sector = str(fund.get("sector") or "—")
 
-    # PER valorisation (20 pts)
-    if pe and pe > 0:
-        if pe < 10:        score += 20; details["PER"] = f"✅ {pe:.1f}× (faible)"
-        elif pe < 15:      score += 17; details["PER"] = f"✅ {pe:.1f}×"
-        elif pe < 20:      score += 13; details["PER"] = f"⚠️ {pe:.1f}×"
-        elif pe < 30:      score += 8;  details["PER"] = f"⚠️ {pe:.1f}× (élevé)"
-        elif pe < 50:      score += 3;  details["PER"] = f"❌ {pe:.1f}× (très élevé)"
-        else:                           details["PER"] = f"❌ {pe:.1f}× (excessif)"
+    # PER (25 pts) : comparé au secteur quand on le connaît, sinon en valeur absolue
+    pe = _f("pe_ratio")
+    pe = pe if pe and pe > 0 else None
+    ref = SECTOR_PE_BENCHMARKS.get(sector, 18)
+    r = (pe or 0) / ref
+    grade("PER", pe, [(r < .7, 25), (r < .9, 20), (r < 1.1, 13), (r < 1.3, 6)], 25,
+          f"{pe or 0:.1f}× (repère {'secteur' if sector in SECTOR_PE_BENCHMARKS else 'général'} : {ref}×)")
+
+    roe = _f("roe"); x = (roe or 0) * 100
+    grade("ROE", roe, [(x > 25, 15), (x > 15, 12), (x > 8, 7), (x > 0, 3)], 15, f"{x:.1f} %")
+
+    margin = _f("profit_margin"); x = (margin or 0) * 100
+    grade("Marge nette", margin, [(x > 20, 10), (x > 10, 8), (x > 5, 5), (x > 0, 2)], 10, f"{x:.1f} %")
+
+    growth = _f("revenue_growth"); x = (growth or 0) * 100
+    grade("Croissance du CA", growth, [(x > 20, 25), (x > 10, 20), (x > 5, 14), (x > 0, 8)], 25, f"{x:+.1f} %")
+
+    # Dette (15 pts) : sans signification pour les banques et assurances
+    if sector == "Financial Services":
+        details["Dette / fonds propres"] = "— Non pertinent (secteur financier)"
     else:
-        details["PER"] = "— N/D"
+        de = _f("debt_to_equity"); x = de or 0
+        grade("Dette / fonds propres", de, [(x < 30, 15), (x < 80, 11), (x < 150, 5)], 15, f"{x:.0f} %")
 
-    # PER vs secteur (20 pts)
-    sector_pe = SECTOR_PE_BENCHMARKS.get(sector)
-    if pe and pe > 0 and sector_pe:
-        ratio = pe / sector_pe
-        if ratio < 0.7:    score += 20; details["PER vs secteur"] = f"✅ Sous-évalué ({pe:.1f}× vs {sector_pe}×)"
-        elif ratio < 0.9:  score += 16; details["PER vs secteur"] = f"✅ En dessous ({pe:.1f}× vs {sector_pe}×)"
-        elif ratio < 1.1:  score += 10; details["PER vs secteur"] = f"⚠️ Dans la moyenne ({pe:.1f}× vs {sector_pe}×)"
-        elif ratio < 1.3:  score += 5;  details["PER vs secteur"] = f"⚠️ Au-dessus ({pe:.1f}× vs {sector_pe}×)"
-        else:                           details["PER vs secteur"] = f"❌ Surévalué ({pe:.1f}× vs {sector_pe}×)"
-    else:
-        details["PER vs secteur"] = "— N/D"
-
-    # ROE + marge nette (20 pts, 10+10)
-    roe_pts = 0
-    if roe is not None:
-        r = roe * 100
-        if r > 25:   roe_pts = 10
-        elif r > 15: roe_pts = 8
-        elif r > 8:  roe_pts = 5
-        elif r > 0:  roe_pts = 2
-        details["ROE"] = f"{'✅' if roe_pts >= 8 else '⚠️' if roe_pts >= 5 else '❌'} {r:.1f}%"
-
-    margin_pts = 0
-    if margin is not None:
-        m = margin * 100
-        if m > 20:   margin_pts = 10
-        elif m > 10: margin_pts = 8
-        elif m > 5:  margin_pts = 5
-        elif m > 0:  margin_pts = 2
-        details["Marge nette"] = f"{'✅' if margin_pts >= 8 else '⚠️' if margin_pts >= 5 else '❌'} {m:.1f}%"
-
-    score += min(roe_pts + margin_pts, 20)
-
-    # Croissance CA (20 pts)
-    if growth is not None:
-        g = growth * 100
-        if g > 20:    score += 20; details["Croissance CA"] = f"✅ +{g:.1f}%"
-        elif g > 10:  score += 16; details["Croissance CA"] = f"✅ +{g:.1f}%"
-        elif g > 5:   score += 12; details["Croissance CA"] = f"⚠️ +{g:.1f}%"
-        elif g > 0:   score += 7;  details["Croissance CA"] = f"⚠️ +{g:.1f}%"
-        else:                      details["Croissance CA"] = f"❌ {g:.1f}%"
-    else:
-        details["Croissance CA"] = "— N/D"
-
-    # Dette/CP (10 pts)
-    if de is not None:
-        if de < 30:    score += 10; details["Dette/CP"] = f"✅ {de:.0f}%"
-        elif de < 80:  score += 7;  details["Dette/CP"] = f"⚠️ {de:.0f}%"
-        elif de < 150: score += 4;  details["Dette/CP"] = f"⚠️ {de:.0f}% (élevée)"
-        else:                       details["Dette/CP"] = f"❌ {de:.0f}% (très élevée)"
-    else:
-        details["Dette/CP"] = "— N/D"
-
-    # Rating analyste (10 pts)
+    rating = str(fund.get("analyst_rating") or "").lower().strip().replace(" ", "_")
     rating_map = {
-        "strong_buy": 10, "strongbuy": 10,
-        "buy": 8, "outperform": 8, "overweight": 8,
-        "hold": 5, "neutral": 5, "market_perform": 5,
-        "underperform": 2, "underweight": 2,
-        "sell": 1, "strong_sell": 0, "strongsell": 0,
+        "strong_buy": 10, "buy": 8, "outperform": 8, "overweight": 8,
+        "hold": 5, "neutral": 5, "underperform": 2, "underweight": 2, "sell": 0, "strong_sell": 0,
     }
-    rating_pts = rating_map.get(rating.replace(" ", "_"), 0)
-    score += rating_pts
-    if rating != "—":
-        details["Rating"] = f"{'✅' if rating_pts >= 8 else '⚠️' if rating_pts >= 5 else '❌'} {rating.upper()}"
-    else:
-        details["Rating"] = "— N/D"
+    pts = rating_map.get(rating)
+    grade("Avis des analystes", pts, [(True, pts)], 10, rating.replace("_", " "))
 
-    score = min(score, 100)
-
-    if score >= 70:   signal = "strong_buy"
-    elif score >= 55: signal = "buy"
-    elif score >= 40: signal = "neutral"
-    elif score >= 25: signal = "sell"
-    else:             signal = "strong_sell"
-
-    return {"score": score, "signal": signal, "details": details}
+    if len(points) < 3:
+        return {"score": None, "signal": "insufficient_data", "details": details}
+    score = round(100 * sum(p for p, _ in points) / sum(m for _, m in points))
+    return {"score": score, "signal": signal_from_score(score), "details": details}
 
 
 # ─── Score bougies ────────────────────────────────────────────────────────────
@@ -552,7 +554,7 @@ def compute_candle_score(df: pd.DataFrame) -> dict:
         if ("engulfing" not in seen and
                 c_c > c_o and p_c < p_o and c_o <= p_c and c_c >= p_o):
             pts = 15 if k <= 2 else 8
-            p += pts; details[f"Engulfing haussier{label_sfx}"] = "✅"; seen.add("engulfing")
+            p += pts; details[f"Avalement haussier{label_sfx}"] = "✅"; seen.add("engulfing")
 
         # Hammer
         if ("marteau" not in seen and
@@ -567,7 +569,7 @@ def compute_candle_score(df: pd.DataFrame) -> dict:
                 abs(p_c - p_o) < abs(pp_c - pp_o) * 0.5 and
                 c_c > c_o and c_c > (pp_o + pp_c) / 2):
             pts = 15 if k <= 2 else 8
-            p += pts; details[f"Morning Star{label_sfx}"] = "✅"; seen.add("morning")
+            p += pts; details[f"Étoile du matin{label_sfx}"] = "✅"; seen.add("morning")
 
         # Marubozu haussier
         if ("marubozu" not in seen and
@@ -582,16 +584,16 @@ def compute_candle_score(df: pd.DataFrame) -> dict:
     b = 0
 
     if row.get("BB_pct_b", 0) > 1.0:
-        b += 10; details["Sortie haute BB"] = "✅"
+        b += 10; details["Sortie Bollinger haute"] = "✅"
 
     if "EMA_golden_cross" in df.columns and df["EMA_golden_cross"].iloc[-10:].any():
-        b += 12; details["Golden Cross"] = "✅"
+        b += 12; details["Croisement EMA50/200"] = "✅"
 
     if "EMA200" in df.columns:
         ema200_now  = float(df["EMA200"].iloc[-1]  or curr_close)
         ema200_prev = float(df["EMA200"].iloc[-2]  or curr_close)
         if curr_close > ema200_now and float(prev["Close"]) <= ema200_prev:
-            b += 13; details["Breakout EMA200"] = "✅"
+            b += 13; details["Franchissement EMA200"] = "✅"
         elif curr_close > ema200_now:
             b += 5;  details["Au-dessus EMA200"] = "⚠️"
 
@@ -658,7 +660,7 @@ def compute_anticipation_score(df: pd.DataFrame) -> dict:
             vel = _velocity_bonus(ema200)
             triggers.append((d, f"+{d:.1f}% → EMA200"))
             vel_str = f" ↗+{vel}" if vel > 0 else ""
-            if d < 2:    score += 15 + vel; details["EMA200"] = f"⚡ {d:.1f}% du breakout{vel_str}"
+            if d < 2:    score += 15 + vel; details["EMA200"] = f"⚡ {d:.1f}% du franchissement{vel_str}"
             elif d < 5:  score += 10 + vel; details["EMA200"] = f"⚠️ {d:.1f}% sous EMA200{vel_str}"
             elif d < 10: score += 5  + vel; details["EMA200"] = f"— {d:.1f}%{vel_str}"
             elif d < 15: score += 2  + vel; details["EMA200"] = f"— {d:.1f}%{vel_str}"
@@ -668,17 +670,17 @@ def compute_anticipation_score(df: pd.DataFrame) -> dict:
     if "BB_upper" in df.columns:
         bb_up = float(df["BB_upper"].iloc[-1] or current_price)
         if current_price >= bb_up:
-            score += 12; details["BB Upper"] = "✅ Breakout actif"
+            score += 12; details["Bollinger haute"] = "✅ Franchissement en cours"
         else:
             d   = _dist(bb_up)
             vel = _velocity_bonus(bb_up)
-            triggers.append((d, f"+{d:.1f}% → BB sup."))
+            triggers.append((d, f"+{d:.1f}% → Bollinger haute"))
             vel_str = f" ↗+{vel}" if vel > 0 else ""
-            if d < 2:    score += 18 + vel; details["BB Upper"] = f"⚡ {d:.1f}% imminent{vel_str}"
-            elif d < 5:  score += 12 + vel; details["BB Upper"] = f"⚠️ {d:.1f}%{vel_str}"
-            elif d < 8:  score += 6  + vel; details["BB Upper"] = f"— {d:.1f}%{vel_str}"
-            elif d < 10: score += 2  + vel; details["BB Upper"] = f"— {d:.1f}%{vel_str}"
-            else:        score += vel;      details["BB Upper"] = f"❌ {d:.1f}%{vel_str}"
+            if d < 2:    score += 18 + vel; details["Bollinger haute"] = f"⚡ {d:.1f}% imminent{vel_str}"
+            elif d < 5:  score += 12 + vel; details["Bollinger haute"] = f"⚠️ {d:.1f}%{vel_str}"
+            elif d < 8:  score += 6  + vel; details["Bollinger haute"] = f"— {d:.1f}%{vel_str}"
+            elif d < 10: score += 2  + vel; details["Bollinger haute"] = f"— {d:.1f}%{vel_str}"
+            else:        score += vel;      details["Bollinger haute"] = f"❌ {d:.1f}%{vel_str}"
 
     # ── Résistance Fibonacci la plus proche (15 pts + 5 vélocité) ────────────
     fib = calc_fibonacci(df)
@@ -700,21 +702,21 @@ def compute_anticipation_score(df: pd.DataFrame) -> dict:
         ema50_v  = float(df["EMA50"].iloc[-1]  or 0)
         ema200_v = float(df["EMA200"].iloc[-1] or 1)
         if ema50_v >= ema200_v:
-            score += 10; details["Golden Cross"] = "✅ Déjà croisé"
+            score += 10; details["Croisement EMA50/200"] = "✅ Déjà croisé"
         else:
             gap = (ema200_v - ema50_v) / ema200_v * 100
-            if gap < 1:    score += 15; details["Golden Cross"] = f"⚡ Imminent ({gap:.1f}%)"
-            elif gap < 3:  score += 10; details["Golden Cross"] = f"⚠️ Proche ({gap:.1f}%)"
-            elif gap < 6:  score += 5;  details["Golden Cross"] = f"— {gap:.1f}%"
-            elif gap < 10: score += 2;  details["Golden Cross"] = f"— {gap:.1f}%"
-            else:          details["Golden Cross"] = f"❌ {gap:.1f}% (loin)"
+            if gap < 1:    score += 15; details["Croisement EMA50/200"] = f"⚡ Imminent ({gap:.1f}%)"
+            elif gap < 3:  score += 10; details["Croisement EMA50/200"] = f"⚠️ Proche ({gap:.1f}%)"
+            elif gap < 6:  score += 5;  details["Croisement EMA50/200"] = f"— {gap:.1f}%"
+            elif gap < 10: score += 2;  details["Croisement EMA50/200"] = f"— {gap:.1f}%"
+            else:          details["Croisement EMA50/200"] = f"❌ {gap:.1f}% (loin)"
 
     # ── EMA20 > EMA50 (12 pts) ────────────────────────────────────────────────
     if "EMA20" in df.columns and "EMA50" in df.columns:
         ema20_v = float(df["EMA20"].iloc[-1] or 0)
         ema50_v = float(df["EMA50"].iloc[-1] or 0)
         if ema20_v >= ema50_v:
-            score += 12; details["EMA20>EMA50"] = "✅ Tendance CT positive"
+            score += 12; details["EMA20>EMA50"] = "✅ Tendance courte positive"
         else:
             gap = (ema50_v - ema20_v) / max(ema50_v, 0.001) * 100
             if gap < 2:   score += 8;  details["EMA20>EMA50"] = f"⚠️ {gap:.1f}% du croisement"
@@ -723,12 +725,12 @@ def compute_anticipation_score(df: pd.DataFrame) -> dict:
 
     # ── Bollinger squeeze (10 pts) ────────────────────────────────────────────
     if row.get("BB_squeeze", False):
-        score += 10; details["BB Squeeze"] = "⚡ Compression (explosion proche)"
+        score += 10; details["Bollinger resserrées"] = "⚡ Compression (mouvement possible)"
 
-    # ── RSI zone d'élan 35-70 (10 pts) ───────────────────────────────────────
+    # ── RSI élan 35-70 (10 pts) ───────────────────────────────────────
     rsi = float(row.get("RSI", 50) or 50)
     if 45 <= rsi <= 60:
-        score += 10; details["RSI"] = f"✅ {rsi:.0f} (zone d'élan)"
+        score += 10; details["RSI"] = f"✅ {rsi:.0f} (élan)"
     elif 35 <= rsi < 45:
         score += 7;  details["RSI"] = f"⚠️ {rsi:.0f} (survente → rebond)"
     elif 60 < rsi <= 70:
@@ -748,15 +750,3 @@ def compute_anticipation_score(df: pd.DataFrame) -> dict:
     triggers.sort(key=lambda x: x[0])
 
     return {"score": score, "signal": signal, "details": details, "triggers": triggers[:3]}
-
-
-def compute_global_score(score_tech: int, score_fund: int, score_candle: int,
-                          fund_available: bool = True) -> int:
-    """Score global pondéré.
-    Si les fondamentaux sont indisponibles : Technique 60% + Bougies 40%.
-    Sinon : Technique 40% + Fondamental 40% + Bougies 20%.
-    """
-    if fund_available:
-        return min(round(score_tech * 0.40 + score_fund * 0.40 + score_candle * 0.20), 100)
-    else:
-        return min(round(score_tech * 0.60 + score_candle * 0.40), 100)

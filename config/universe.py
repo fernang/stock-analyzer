@@ -2,44 +2,43 @@
 Univers de valeurs boursières - FR, EU, US
 """
 
+# Composition Euronext en vigueur depuis le 22/12/2025, vérifiée le 26/12/2026
 CAC40 = {
-    "AIR.PA": "Airbus", "AI.PA": "Air Liquide", "ACA.PA": "Crédit Agricole",
-    "ALO.PA": "Alstom", "MT.AS": "ArcelorMittal",
-    "CS.PA": "AXA", "BNP.PA": "BNP Paribas", "EN.PA": "Bouygues",
-    "CAP.PA": "Capgemini", "CA.PA": "Carrefour",
-    "BN.PA": "Danone", "DSY.PA": "Dassault Systèmes", "ENGI.PA": "Engie",
-    "EL.PA": "EssilorLuxottica", "ERF.PA": "Eurofins", "RMS.PA": "Hermès",
-    "KER.PA": "Kering", "LR.PA": "Legrand", "MC.PA": "LVMH",
-    "ML.PA": "Michelin", "OR.PA": "L'Oréal", "ORA.PA": "Orange",
-    "RI.PA": "Pernod Ricard", "PUB.PA": "Publicis", "RNO.PA": "Renault",
-    "SAF.PA": "Safran", "SGO.PA": "Saint-Gobain", "SAN.PA": "Sanofi",
-    "SU.PA": "Schneider Electric", "GLE.PA": "Société Générale",
-    "STLAM.MI": "Stellantis", "STM.PA": "STMicroelectronics",
-    "TEP.PA": "Teleperformance", "HO.PA": "Thales", "TTE.PA": "TotalEnergies",
-    "URW.AS": "Unibail-Rodamco", "VIE.PA": "Veolia", "VIV.PA": "Vivendi",
-    "DG.PA": "Vinci", "WLN.PA": "Worldline",
+    "AC.PA": "Accor", "AI.PA": "Air Liquide", "AIR.PA": "Airbus",
+    "MT.AS": "ArcelorMittal", "CS.PA": "AXA", "BNP.PA": "BNP Paribas",
+    "EN.PA": "Bouygues", "BVI.PA": "Bureau Veritas", "CAP.PA": "Capgemini",
+    "CA.PA": "Carrefour", "ACA.PA": "Crédit Agricole", "BN.PA": "Danone",
+    "DSY.PA": "Dassault Systèmes", "FGR.PA": "Eiffage", "ENGI.PA": "Engie",
+    "EL.PA": "EssilorLuxottica", "ERF.PA": "Eurofins", "ENX.PA": "Euronext",
+    "RMS.PA": "Hermès", "KER.PA": "Kering", "LR.PA": "Legrand",
+    "MC.PA": "LVMH", "ML.PA": "Michelin", "OR.PA": "L'Oréal",
+    "ORA.PA": "Orange", "RI.PA": "Pernod Ricard", "PUB.PA": "Publicis",
+    "RNO.PA": "Renault", "SAF.PA": "Safran", "SGO.PA": "Saint-Gobain",
+    "SAN.PA": "Sanofi", "SU.PA": "Schneider Electric", "GLE.PA": "Société Générale",
+    "STLAP.PA": "Stellantis", "STMPA.PA": "STMicroelectronics", "HO.PA": "Thales",
+    "TTE.PA": "TotalEnergies", "URW.PA": "Unibail-Rodamco", "VIE.PA": "Veolia",
+    "DG.PA": "Vinci",
 }
 
-SBF120_EXTRA = {
-    "EDEN.PA": "Edenred", "FNAC.PA": "Fnac Darty", "GTT.PA": "GTT",
-    "HCO.PA": "Hexaom", "INF.PA": "Inflection Point", "IPSOS.PA": "Ipsos",
-    "LHN.PA": "Lhoist", "MERY.PA": "Mersen", "MRN.PA": "Mercialys",
-    "NEXITY.PA": "Nexity", "NXI.PA": "Neoxi", "OPT.PA": "Optimum",
-    "SESG.PA": "SES-imagotag", "SOI.PA": "Soitec", "SPIE.PA": "Spie",
-    "TFI.PA": "TF1", "UBI.PA": "Ubisoft", "VNET.PA": "Vnet Media",
-}
-
+# Composition en vigueur depuis le 21/09/2026, vérifiée le 26/12/2026
 EURO_STOXX50 = {
-    "ADS.DE": "Adidas", "ALVG.DE": "Allianz", "ASML.AS": "ASML",
-    "BASFN.DE": "BASF", "BAYER.DE": "Bayer", "BMW.DE": "BMW",
-    "BPOST.BR": "bpost", "CRH.L": "CRH", "DHL.DE": "DHL Group",
-    "DTEGn.DE": "Deutsche Telekom", "EOAN.DE": "E.ON",
-    "FRE.DE": "Fresenius", "HEIA.AS": "Heineken", "IBE.MC": "Iberdrola",
-    "IFX.DE": "Infineon", "INGA.AS": "ING Group", "ISRG": "Intuitive",
-    "MUVGn.DE": "Munich Re", "NOKIA.HE": "Nokia", "PHIA.AS": "Philips",
-    "PNDORA.CO": "Pandora", "PROSUS.AS": "Prosus", "PRY.MI": "Prysmian",
-    "RWEG.DE": "RWE", "SAP.DE": "SAP", "SIEGn.DE": "Siemens",
-    "TTEF.PA": "Total", "VOWGn.DE": "Volkswagen",
+    "ABI.BR": "AB InBev", "ADS.DE": "Adidas", "ADYEN.AS": "Adyen",
+    "AD.AS": "Ahold Delhaize", "AI.PA": "Air Liquide", "AIR.PA": "Airbus",
+    "ALV.DE": "Allianz", "ARGX.BR": "argenx", "ASML.AS": "ASML",
+    "CS.PA": "AXA", "SAN.MC": "Banco Santander", "BAS.DE": "BASF",
+    "BAYN.DE": "Bayer", "BBVA.MC": "BBVA", "BMW.DE": "BMW",
+    "BNP.PA": "BNP Paribas", "BN.PA": "Danone", "DBK.DE": "Deutsche Bank",
+    "DB1.DE": "Deutsche Börse", "DTE.DE": "Deutsche Telekom", "DHL.DE": "DHL Group",
+    "ENEL.MI": "Enel", "ENGI.PA": "Engie", "ENI.MI": "Eni",
+    "EL.PA": "EssilorLuxottica", "RACE.MI": "Ferrari", "RMS.PA": "Hermès",
+    "IBE.MC": "Iberdrola", "ITX.MC": "Inditex", "IFX.DE": "Infineon",
+    "INGA.AS": "ING Group", "ISP.MI": "Intesa Sanpaolo", "OR.PA": "L'Oréal",
+    "MC.PA": "LVMH", "MBG.DE": "Mercedes-Benz Group", "MUV2.DE": "Munich Re",
+    "NOKIA.HE": "Nokia", "NDA-FI.HE": "Nordea", "PRX.AS": "Prosus",
+    "RHM.DE": "Rheinmetall", "SAF.PA": "Safran", "SGO.PA": "Saint-Gobain",
+    "SAN.PA": "Sanofi", "SAP.DE": "SAP", "SU.PA": "Schneider Electric",
+    "SIE.DE": "Siemens", "ENR.DE": "Siemens Energy", "TTE.PA": "TotalEnergies",
+    "UCG.MI": "UniCredit", "DG.PA": "Vinci",
 }
 
 SP500_TOP = {
@@ -201,13 +200,3 @@ TICKER_MARKET = {}
 for _label, _tickers in MARKET_GROUPS.items():
     for _t in _tickers:
         TICKER_MARKET.setdefault(_t, _label)
-
-SECTORS = {
-    "Technologie": ["AAPL", "MSFT", "NVDA", "AMD", "INTC", "QCOM", "ADBE", "CRM", "ORCL", "SAP.DE", "CAP.PA", "DSY.PA", "STM.PA"],
-    "Finance": ["JPM", "BAC", "V", "MA", "PYPL", "BNP.PA", "ACA.PA", "GLE.PA", "ALVG.DE", "INGA.AS"],
-    "Santé": ["JNJ", "PFE", "MRK", "ABBV", "LLY", "ABT", "TMO", "SAN.PA"],
-    "Énergie": ["XOM", "CVX", "TTE.PA", "RWEG.DE", "EOAN.DE", "ENGI.PA"],
-    "Luxe / Conso": ["MC.PA", "RMS.PA", "KER.PA", "OR.PA", "ADS.DE", "NKE", "MCD", "KO", "PG"],
-    "Industrie": ["AIR.PA", "SAF.PA", "HO.PA", "SIEGn.DE", "IFX.DE", "SU.PA", "SGO.PA"],
-    "Auto": ["RNO.PA", "VOWGn.DE", "BMW.DE", "STLAM.MI", "TSLA"],
-}

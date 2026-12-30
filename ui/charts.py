@@ -3,6 +3,8 @@ Module de visualisation — Graphiques Plotly interactifs
 Chandeliers japonais + indicateurs techniques superposés
 """
 
+import base64
+
 import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
@@ -57,7 +59,9 @@ def chart_candlestick_full(df: pd.DataFrame, ticker: str,
                             show_bollinger: bool = True,
                             show_supertrend: bool = True,
                             show_ichimoku: bool = False,
-                            period_label: str = "6 mois") -> go.Figure:
+                            period_label: str = "6 mois",
+                            entry: dict | None = None,
+                            compact: bool = False) -> go.Figure:
     """
     Graphique principal avec chandeliers + indicateurs en overlay + MACD + RSI + Volume.
     """
@@ -101,8 +105,8 @@ def chart_candlestick_full(df: pd.DataFrame, ticker: str,
     # ── Bollinger ──
     if show_bollinger and "BB_upper" in df.columns:
         for col, label, dash in [
-            ("BB_upper", "BB Upper", "dot"),
-            ("BB_lower", "BB Lower", "dot"),
+            ("BB_upper", "Bollinger haute", "dot"),
+            ("BB_lower", "Bollinger basse", "dot"),
         ]:
             fig.add_trace(go.Scatter(
                 x=df.index, y=df[col], name=label,
@@ -155,7 +159,7 @@ def chart_candlestick_full(df: pd.DataFrame, ticker: str,
         fig.add_trace(go.Scatter(
             x=df.index, y=df["ICH_senkou_b"], fill="tonexty", mode="lines",
             line=dict(width=0), fillcolor="rgba(34,197,94,0.12)",
-            name="Nuage Ichi", showlegend=True,
+            name="Nuage Ichimoku", showlegend=True,
         ), row=1, col=1)
 
     # ── MACD ──
@@ -194,39 +198,22 @@ def chart_candlestick_full(df: pd.DataFrame, ticker: str,
     ), row=4, col=1)
 
     # ── Mise en page ──
-    layout = _base_layout(f"{ticker} — {period_label}", height=820)
-    fig.update_layout(**layout)
+    if entry and entry.get("current_price"):
+        fig.add_hrect(y0=entry["entry_low"], y1=entry["entry_high"], row=1, col=1,
+                      fillcolor="rgba(34,211,238,0.12)", line_width=0)
+        for key, label, color in [("entry_low", "Entrée", "#22d3ee"), ("stop_loss", "Stop", THEME["bear"]),
+                                  ("target_1", "Cible", THEME["bull"])]:
+            fig.add_hline(y=entry[key], row=1, col=1, line=dict(color=color, width=1, dash="dot"),
+                          annotation_text=f"{label} {entry[key]:.2f}", annotation_position="top left",
+                          annotation_font=dict(size=10, color=color))
+
+    fig.update_layout(**_base_layout(f"{ticker} — {period_label}", height=560 if compact else 820))
+    if compact:
+        fig.update_layout(showlegend=False, dragmode=False)
     fig.update_xaxes(showgrid=True, gridcolor=THEME["grid"])
     fig.update_yaxes(showgrid=True, gridcolor=THEME["grid"])
     fig.update_yaxes(range=[20, 80], row=3, col=1)
 
-    return fig
-
-
-def chart_screener_scores(df_results: pd.DataFrame, top_n: int = 20) -> go.Figure:
-    """Bar chart horizontal des scores de tendance."""
-    if df_results.empty:
-        fig = go.Figure()
-        fig.update_layout(**_base_layout("Aucun résultat"))
-        return fig
-
-    data = df_results.head(top_n).copy()
-    colors = [row["signal_color"] for _, row in data.iterrows()]
-
-    fig = go.Figure(go.Bar(
-        x=data["score"],
-        y=data["name"],
-        orientation="h",
-        marker=dict(color=colors, opacity=0.85),
-        text=[f"{s}  {sig}" for s, sig in zip(data["score"], data["signal_label"])],
-        textposition="outside",
-        hovertemplate="<b>%{y}</b><br>Score: %{x}/100<extra></extra>",
-    ))
-
-    layout = _base_layout("Classement par score de tendance", height=max(400, top_n * 28))
-    fig.update_layout(**layout)
-    fig.update_xaxes(range=[0, 115], title="Score /100")
-    fig.update_layout(showlegend=False, margin=dict(l=150, r=80, t=50, b=30))
     return fig
 
 
@@ -271,3 +258,21 @@ def chart_fundamental_radar(fund: dict, ticker: str) -> go.Figure:
         ),
     )
     return fig
+
+
+def sparkline_html(values: list, width: int = 260, height: int = 28) -> str:
+    """Mini-courbe des derniers cours, verte si le titre monte sur la période."""
+    if len(values) < 2:
+        return ""
+    low, high = min(values), max(values)
+    span = (high - low) or 1
+    pts = " ".join(f"{i * width / (len(values) - 1):.1f},{height - 2 - (v - low) / span * (height - 4):.1f}"
+                   for i, v in enumerate(values))
+    color = THEME["bull"] if values[-1] >= values[0] else THEME["bear"]
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" preserveAspectRatio="none">'
+           f'<polyline points="{pts}" fill="none" stroke="{color}" stroke-width="1.5" '
+           f'vector-effect="non-scaling-stroke"/></svg>')
+    # En image encodée : st.html retire les balises <svg>
+    data = base64.b64encode(svg.encode()).decode()
+    return (f'<img alt="Cours des 60 dernières bougies" src="data:image/svg+xml;base64,{data}" '
+            f'style="width:100%;height:{height}px;display:block">')

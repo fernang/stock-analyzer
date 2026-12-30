@@ -333,10 +333,39 @@ Ajouter une page "Ma watchlist" où l'utilisateur peut épingler ses valeurs et 
 - Plantage de l'analyse sur un historique de moins de 60 séances
 - `numpy` 2 requis par `pyarrow`
 
+### ✅ Lot 2 (26 décembre 2026)
+
+- Listes CAC 40 et Euro Stoxx 50 à jour, plus d'action américaine dans le Top PEA
+- Tendance et Rebond séparés ; PER compté une seule fois ; dette ignorée pour les financières
+- Fondamentaux ramenés aux critères connus, « N/D » s'il en manque trop
+- Volume de la dernière séance terminée
+- Même score pour la carte, le signal et le tri du Screener
+- Évaluation des scores sur 24 dates, sans fondamentaux
+
+### ✅ Lot 3 (26 décembre 2026)
+
+- 5 stratégies prédéfinies et 7 filtres dans le Screener
+- Textes en français, date des cours et heure du scan affichées
+- Cartes allégées avec mini-courbe, tableau avec barres de notes
+- Entrée, stop et cible tracés sur les graphiques
+- Navigation mobile sans rechargement
+- Accueil partagé entre les visites pendant 15 minutes
+
+### ✅ Refonte de l'interface (26 décembre 2026)
+
+Remplace la navigation, les cartes et les formulaires décrits plus haut (sections 1 à 3 = état de juin 2026).
+
+- Menu en haut à gauche sur téléphone, extensible ; sidebar sur ordinateur
+- Recherche unique et fiche valeur par-dessus la page
+- Explorer : stratégies, résultats automatiques, panneau de filtres
+- Accueil : état du marché par zone (5 signaux, évolution, test sur 10 ans), opportunités masquables
+- Page Marché : secteurs sur un mois
+- Styles sortis de `app.py` vers `ui/style.py`
+
 ### À faire
 
-- Lot 2 : listes (CAC 40, PEA, tickers Euro Stoxx) et notation (Tendance / Rebond, PER compté deux fois, volume en séance, backtest multi-dates)
-- Lot 3 : filtres et préréglages, wording, cartes allégées, navigation mobile sans rechargement (maquette à valider avant)
+- SBF 120 et watchlist
+- PWA et scan planifié
 
 ---
 

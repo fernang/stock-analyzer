@@ -265,7 +265,8 @@ def fetch_fundamentals(ticker: str, force_refresh: bool = False) -> dict:
                     [ticker, cutoff]
                 ).fetchdf()
                 if not result.empty:
-                    return result.iloc[0].to_dict()
+                    # DuckDB rend les valeurs absentes en NaN : on revient à None
+                    return {k: None if pd.isna(v) else v for k, v in result.iloc[0].items()}
             except Exception:
                 pass
             finally:
@@ -347,3 +348,12 @@ def fetch_fundamentals(ticker: str, force_refresh: bool = False) -> dict:
     except Exception as e:
         logger.warning(f"Erreur fondamentaux {ticker}: {e}")
         return {"ticker": ticker, "name": ticker}
+
+
+def fetch_next_earnings(ticker: str) -> Optional[str]:
+    """Date des prochains résultats (JJ/MM/AAAA), None si inconnue."""
+    try:
+        dates = (yf.Ticker(ticker).calendar or {}).get("Earnings Date") or []
+        return f"{pd.Timestamp(dates[0]):%d/%m/%Y}" if dates else None
+    except Exception:
+        return None

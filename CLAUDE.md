@@ -9,16 +9,14 @@
 
 Dashboard de suivi boursier avec screeners d'actions mondiaux basés sur des analyses techniques et macroéconomiques.
 
-### Onglets prévus
-- Indices (suivi des grands indices mondiaux)
-- Screener technique (filtres basés sur l'analyse technique)
-- Screener macro (filtres basés sur des indicateurs macroéconomiques)
+### Pages
+- Accueil, Explorer (screener), Marché (indices)
+- Prévu : screener macro, watchlist
 
 ## Stack technique
 
-- Python / Streamlit >= 1.37.0
-- `st.html()` utilisé à la place de `st.markdown(..., unsafe_allow_html=True)` pour le rendu des cartes HTML (section "Meilleures opportunités")
-- `@st.dialog` utilisé pour le graphique au clic sur les cartes opportunités
+- Python / Streamlit >= 1.50.0
+- Plotly (graphiques), DuckDB (cache), yfinance (données)
 
 ## Hébergement et déploiement
 
@@ -30,13 +28,15 @@ Dashboard de suivi boursier avec screeners d'actions mondiaux basés sur des ana
 
 ## Système de scores (indicators/engine.py)
 
-3 scores indépendants (0-100), combinés en score global pondéré :
-- **Score technique** 40% : MACD (20) + RSI (15) + SuperTrend (20) + Ichimoku (20) + EMA Stack (15) + Stochastique (10) + Volumes (10), plafonné à 100
-- **Score fondamental** 40% : PER valorisation (20) + PER vs secteur (20) + ROE+marge (20) + Croissance CA (20) + Dette/CP (10) + Rating analyste (10)
-- **Score bougies** 20% : Contexte tendance/EMA50 (30) + Patterns fenêtre 5j (40) + Breakouts (30), plafonné à 100
-- **Score anticipation** : Proximité EMA200 (20) + BB sup. (18) + Fib résistance (15) + Golden Cross (15) + EMA20>EMA50 (12) + BB Squeeze (10) + RSI zone élan (10). Bonus vélocité (+0 à +5 pts par niveau) si le prix s'approche activement du déclencheur (pente des 5 dernières bougies).
-- **Score global** = `round(tech*0.4 + fund*0.4 + candle*0.2)`, plafonné à 100
-- Benchmarks sectoriels PER dans `SECTOR_PE_BENCHMARKS` (engine.py)
+5 scores indépendants (0-100). Score global = moyenne pondérée `combine_scores()` avec `SCORE_WEIGHTS` (tendance 0,40, fondamental 0,40, bougies 0,20, anticipation 0,20, rebond 0,20), ramenée aux scores cochés et disponibles. Par défaut : T+F+B = 40/40/20.
+- **Tendance** (`score_tech`) : moyennes mobiles (25) + SuperTrend (20) + Ichimoku (20) + MACD (15) + RSI (10) + Volume (10). La survente n'y rapporte rien.
+- **Rebond** (`score_rebound`) : excès de baisse sur 5 bougies (RSI 25, stochastique 15, Bollinger 15), puis reprise (15+15) et EMA200 (15), comptées seulement s'il y a eu un excès.
+- **Fondamental** : PER vs repère secteur (25) + croissance CA (25) + ROE (15) + dette (15, ignorée pour le secteur financier) + marge (10) + analystes (10). Ramené aux critères connus ; `None` (affiché "N/D") si moins de 3.
+- **Bougies** : contexte (30) + figures sur 5 bougies (40) + breakouts (30).
+- **Anticipation** : proximité des déclencheurs haussiers, avec bonus de vélocité.
+- Volume : toujours celui de la dernière bougie **terminée** (`_volume_ratio`), comparé aux 20 précédentes.
+- Seuils de signal uniques : `signal_from_score()` (70 / 55 / 40 / 25). Dans Explorer, liste, signal et tri utilisent le même score.
+- Benchmarks sectoriels PER dans `SECTOR_PE_BENCHMARKS`.
 
 ## Calcul des points d'entrée (indicators/engine.py)
 
@@ -45,20 +45,14 @@ Dashboard de suivi boursier avec screeners d'actions mondiaux basés sur des ana
 - `target_2` = extension Fibonacci 161.8% au-dessus du plus haut (`high + 0.618 × amplitude`)
 - `entry_low` ≤ `entry_high` garanti (bornes triées)
 
-## Sélecteurs Période / Timeframe (déplacés hors sidebar)
-
-Les sélecteurs "Période" et "Timeframe" ont été retirés de la sidebar globale (peu clair : deux contrôles similaires sans lien évident) et déplacés dans les pages qui les utilisent réellement :
-- **🔍 Analyse valeur** : sélecteur "Période" (1mo/3mo/6mo/1y/2y, `key="period_analyse"`) à côté des sélecteurs Marché/Valeur — utilisé pour `load_data`/le graphique du ticker analysé.
-- **📰 Marché** : sélecteur "Période" (mêmes options, `key="period_marche"`) au-dessus du graphique CAC 40 — n'affecte que ce graphique (pas les métriques indices, fixées à 5j).
-- **📊 Screener** : sélecteur "Timeframe" (Journalier 1d/6mo, Hebdomadaire 1wk/2y, Mensuel 1mo/5y, `key="tf_screener"`) à côté de Marchés/Score minimum — passé à `run_screener` → `scan_ticker` → `fetch_ohlcv`, et aux cartes opportunités/graphiques du Screener.
-- **🏠 Accueil** : timeframe fixé en dur (journalier, 6mo/1d) pour les cartes Top PEA/CTO — pas de sélecteur, cohérent avec le libellé "Timeframe journalier" déjà affiché.
+## Période et unité de temps
 
 La période ne sert qu'à l'**affichage** : `fetch_ohlcv(ticker, interval)` télécharge toujours une profondeur fixe (`_HISTORY` : 1d → 2y, 1wk → 5y, 1mo → 10y), les indicateurs sont calculés dessus, puis `slice_period(df, period)` découpe le graphique. Ne jamais calculer d'indicateurs sur un historique déjà découpé (l'EMA200 demande 200 bougies).
 Clé de cache DuckDB : `TICKER|interval` (ex. `AAPL|1d`).
 
 ## Univers de valeurs (config/universe.py)
 
-Marchés disponibles dans le sélecteur "Marché"/"Marchés" (Analyse valeur, Screener) :
+Marchés disponibles dans le sélecteur "Marché"/"Marchés" (filtres d'Explorer) :
 - 🇫🇷 CAC 40, 🇪🇺 Euro Stoxx 50, 🇺🇸 S&P 500 Top, 🚀 Nasdaq Tech (base historique)
 - 🇩🇪 DAX 40 (39 valeurs) + 🇩🇪 MDAX (Mid Cap) (18 valeurs, équivalent allemand du SBF120)
 - 🇮🇹 FTSE MIB (40 valeurs)
@@ -68,7 +62,7 @@ Marchés disponibles dans le sélecteur "Marché"/"Marchés" (Analyse valeur, Sc
 - 🇧🇪 BEL 20 (20 valeurs)
 - 🇨🇭 SMI (20 valeurs)
 
-Point de vigilance : certains tickers pré-existants dans `EURO_STOXX50` (ex. `ALVG.DE`, `BASFN.DE`, `BAYER.DE`, `MUVGn.DE`, `RWEG.DE`, `SIEGn.DE`, `VOWGn.DE`, `DTEGn.DE`, `TTEF.PA`, `PROSUS.AS`) ressemblent à des codes RIC Reuters plutôt qu'à des tickers yfinance valides — non corrigés (hors périmètre de la demande), à surveiller si des données ne se chargent pas pour ces valeurs.
+CAC 40 (40 valeurs) et Euro Stoxx 50 (50 valeurs) vérifiés le 26/12/2026 ; à revoir après chaque révision trimestrielle (mars, juin, septembre, décembre). Tickers au format Yahoo uniquement (`ALV.DE`, pas `ALVG.DE`).
 
 ## Fiabilité du screener (data/fetcher.py, screener/scanner.py)
 
@@ -78,30 +72,28 @@ Point de vigilance : certains tickers pré-existants dans `EURO_STOXX50` (ex. `A
 - Page Marché : un indice injoignable affiche "Indisponible", jamais de valeur simulée.
 - `requirements.txt` : `numpy>=2` nécessaire au `pyarrow` installé avec Streamlit.
 - Les appels réseau yfinance restent hors verrou (seuls les accès disque DuckDB sont sérialisés) pour ne pas perdre le bénéfice du parallélisme.
-- Page Screener (app.py) : si `run_screener` renvoie un DataFrame vide, un `st.error` explicite s'affiche désormais (au lieu du `st.success "0 valeurs analysées"` silencieux d'avant).
 
-## Navigation mobile (bottom nav)
+## État du marché (screener/market.py)
 
-- `[data-testid="stToolbar"] { display: none !important; }` (CSS globale) masque aussi le bouton natif d'ouverture de la sidebar sur mobile — la sidebar (nav + réglages) reste donc inaccessible en dessous de 768px tant que cette règle n'est pas ajustée séparément (hors périmètre de la demande initiale, qui portait uniquement sur la navigation entre pages).
-- Ajout d'une barre de navigation fixe en bas d'écran (`.mobile-bottom-nav`), visible uniquement sous 768px via media query, avec 4 liens (Accueil/Analyse/Screener/Marché).
-- Chaque lien recharge la page avec `?nav=accueil|analyse|screener|marche` ; ce paramètre est lu tout en haut du script (avant la sidebar), copié dans `st.session_state["nav_page"]`, puis supprimé de `st.query_params` (pour ne pas écraser un choix ultérieur fait via le radio desktop).
-- Le radio de navigation de la sidebar utilise désormais `key="nav_page"` pour rester synchronisé avec la barre mobile.
-- `padding-bottom` ajouté au conteneur principal sous 768px pour que le contenu ne soit pas masqué par la barre fixe.
+- Note 0-100 par zone (`ZONES` : Europe, France, États-Unis, Tech US) = moyenne simple de 5 signaux : tendance (moyennes 50/200 j), participation (% de valeurs > EMA200), nervosité (`^VIX`), crédit (`HYG`/`IEF`), plus hauts / plus bas d'un an. 3 signaux connus minimum.
+- États : Favorable ≥ 60, Mitigé ≥ 40, Dégradé < 40. VIX et crédit sont américains et servent à toutes les zones.
+- `compute_history()` calcule des séries quotidiennes sans regard vers l'avenir ; `summarize()` en tire l'état, l'évolution sur 5 séances et les changements.
+- `evaluate_state()` : test sur 10 ans (gain et creux dans les 20 séances suivant chaque état), à la demande, cache 24 h.
+- Formulation : l'appli décrit un état, elle ne dit jamais d'acheter ou de vendre.
 
-## Pages
+## Interface (app.py, ui/style.py)
 
-- **🏠 Accueil** : Top 5 PEA (CAC40+EuroStoxx) et Top 5 CTO (SP500+Nasdaq), scan auto au chargement, cache 15 min en session_state. Bouton "Actualiser" pour forcer le refresh.
-- **🔍 Analyse valeur** : analyse détaillée d'un ticker
-- **📊 Screener** : scan configurable avec filtres. Sélecteur T/F/B/A pour choisir le type d'analyse. Bouton "🧪 Évaluer les KPIs" : corrélation score vs rendement J+10 sur 90j, verdict par score, scatter plot, top/bottom 25% perf. Score `display_score` calculé dynamiquement selon sélection (T+F+B=40/40/20, T+F=50/50, T+B=70/30, F+B=70/30, T+F+B+A=30/30/20/20, seul=100%). Filtre "Score minimum" et tri appliqués sur `display_score`. Pas de filtre "Signaux" — supprimé au profit des scores directs.
-- **📰 Marché** : vue d'ensemble des indices
+Principes : on part d'une valeur ou d'une stratégie, jamais d'un formulaire ; pas de gros titres ; une valeur = une ligne.
 
-## Cartes opportunités
-
-- Score global affiché en haut à droite (couleur selon seuil)
-- 3 mini-barres de progression (T=bleu, F=violet, B=jaune)
-- Badges marché (drapeau + indice, via `TICKER_MARKET` dans `config/universe.py`) + secteur + market cap
-- `TICKER_MARKET` : dict ticker → libellé de marché, construit à partir de `MARKET_GROUPS` ; si un ticker existe dans plusieurs groupes, le premier groupe rencontré (ordre de `MARKET_GROUPS`) est retenu
-- Boutons "📈 Graphique" (dialog chart) et "ℹ️ Détails" (dialog fondamentaux + calendrier)
-- Pas de badges de retournement sur les cartes (uniquement dans l'onglet Retournements)
-- Badges "📡 triggers" verts sur les cartes : distance en % aux prochains déclencheurs (EMA200, BB sup., Fibonacci)
-- Fonction réutilisable `_render_opp_card()` dans app.py
+- **Navigation** : `PAGES` (app.py) est la seule liste des pages. Barre du haut fixe (`.st-key-topbar`) avec recherche et, sur téléphone, menu à gauche (`st.popover`). Rien en bas de l'écran : le logo de Streamlit Cloud y est affiché. Ordinateur : sidebar. La clé du popover dépend de la page pour que le menu se referme.
+- **Recherche** en haut de chaque page (`_on_search`) : nom, code connu ou code Yahoo libre. Ouvre la fiche.
+- **Fiche valeur** (`_sheet_body`, dans un `st.dialog`) : Graphique, Notes, Niveaux, Chiffres. Remplace l'ancienne page Analyse valeur. S'ouvre via `_open(ticker)` → `st.session_state["sheet"]`.
+- **Ligne d'une valeur** (`show_row`) : `st.html` + bouton Streamlit transparent qui couvre la ligne.
+- **Accueil** : état du marché (`show_market_state`), zones, puis opportunités masquables (`show_picks`, non calculées si masquées ; avertissement si la zone est dégradée).
+- **Explorer** (ancien Screener) : stratégies (`STRATEGIES`), résultats automatiques sans bouton de scan, filtres dans un panneau (`_filter_dialog`, appliqués d'un coup), tableau et test de fiabilité en bas de page. État dans `st.session_state["explore"]`.
+- **Marché** : un graphique par indice et variation des secteurs sur un mois.
+- **Cache** : `_scan_market()` par marché et unité de temps, 15 min, partagé entre pages et visites ; les échecs ne sont pas mis en cache. « Actualiser les données » le vide.
+- `IS_MOBILE` (User-Agent) réduit la hauteur des graphiques.
+- `st.html` retire les balises `<svg>` : `sparkline_html()` passe par une image encodée.
+- Textes en français. Les signaux décrivent une note ("Très favorable"), pas un conseil d'achat.
+- Streamlit >= 1.50 (`width=`, `st.pills`, conteneurs horizontaux).
